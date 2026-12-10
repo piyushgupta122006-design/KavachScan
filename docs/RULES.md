@@ -1,0 +1,23 @@
+- **Goal:** Build KavachScan local-first UPI, URL, and APK fraud inspector in 7 days.
+- **Environment:** Target Windows 11, 16GB RAM, no GPU, local execution only.
+- **Stack:** Python 3.11+ FastAPI, SQLite history, React, Vite, and Tailwind CSS.
+- **No Auth:** Never add login, user accounts, tokens, or session management.
+- **No Infra Bloat:** Never add Docker, cloud hosting, or external databases.
+- **No Paid APIs:** Never call VirusTotal, Google Safe Browsing, or paid feeds.
+- **No Heavy ML:** Never load ML models, PyTorch, TensorFlow, or GPU dependencies.
+- **No Androguard:** Use zipfile and pyaxmlparser only; never install or import androguard.
+- **Minimal UI:** Never add extra charts, animations, or PDF export features.
+- **Scope Freeze:** Build only specified modules, endpoints, schema, and Offline Demo.
+- **QR Routing:** Decode QR via html5-qrcode; route upi:// to /api/scan/upi, http(s):// to /api/scan/url.
+- **APK Size Cap:** Enforce 50MB max upload limit before parsing or full storage.
+- **Zip-Bomb Guard:** Enforce strict uncompressed byte cap before reading APK zip entries.
+- **Temp Cleanup:** Delete uploaded APK temp files immediately via try/finally os.remove().
+- **Static Only:** Inspect APK manifest and DEX statically; never execute or emulate.
+- **URL Fetch Guard:** Trace max 10 httpx redirects, 3s timeout, zero JavaScript execution.
+- **SSRF Guard:** Allow http/https schemes only; block localhost and private IP ranges.
+- **WHOIS Guard:** Cap python-whois at 3s timeout and fail safely on errors.
+- **Risk Score Bounds:** Clamp risk_score strictly to integers from 0 through 100.
+- **Verdict Integrity:** Output only "SAFE", "SUSPICIOUS", or "DANGER" verdicts with evidence flags.
+- **Data Safety:** Use UUID temp filenames and parameterized SQLite queries everywhere.
+- **Privacy:** Keep all scans local-first; never upload user payloads to third parties.
+- **Offline Readiness:** Support toggleable Demo Replay Mode with 6 Indian scam presets.

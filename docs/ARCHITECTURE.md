@@ -1,0 +1,27 @@
+- **Workspace:** /backend (FastAPI, SQLite), /frontend (React, Vite, Tailwind), and /docs.
+- **Backend Files:** /backend/app holds main.py, db.py, schemas.py, scanners/, and presets.json.
+- **Frontend Files:** /frontend/src holds App.jsx, scanner tabs, Demo toggle, and History view.
+- **SQLite Storage:** Local database stores id, created_at, category, target, verdict, risk_score, report_json.
+- **Unified Schema:** { risk_score: 0-100, verdict, category, extracted_data, flags }.
+- **Verdict Thresholds:** 0-29 = SAFE, 30-64 = SUSPICIOUS, 65-100 = DANGER.
+- **CORS Config:** FastAPI CORS middleware allows Vite dev origin http://localhost:5173.
+- **Flag Object:** Each flags item contains { rule, points, severity, evidence }.
+- **Scoring Logic:** Sums triggered flag points, clamps 0-100, maps verdict from thresholds.
+- **API UPI:** POST /api/scan/upi parses UPI string and returns unified schema.
+- **API URL:** POST /api/scan/url inspects URL redirects, domain, HTML, and WHOIS.
+- **API APK:** POST /api/scan/apk scans multipart APK upload under 50MB limit.
+- **API Demo:** GET /api/demo/presets returns 6 pre-saved Indian scam JSON presets.
+- **API History:** GET /api/history fetches recent local SQLite scan records.
+- **QR Auto-Route:** html5-qrcode decodes QR; routes upi:// to /api/scan/upi, http(s):// to /api/scan/url.
+- **UPI Parser:** Extracts pa, pn, am, mc parameters from decoded UPI payload.
+- **UPI Rules:** Flags brand impersonation in pa/pn and pre-filled am payment traps.
+- **APK Manifest:** Reads AndroidManifest.xml via zipfile + pyaxmlparser without extracting archive.
+- **APK Perms:** Flags READ_SMS, RECEIVE_SMS, BIND_ACCESSIBILITY_SERVICE, and REQUEST_INSTALL_PACKAGES.
+- **APK Identity:** Checks package ID mismatch and computes APK SHA-256 hash.
+- **APK DEX Scan:** Regex-scans classes.dex for api.telegram.org and embedded HTTP URLs.
+- **APK Guards:** Enforces 50MB upload cap, zip-bomb extraction cap, immediate os.remove().
+- **URL Redirects:** Traces up to 10 httpx hops with 3s timeout, no JS.
+- **URL Domain:** tldextract root domain; rapidfuzz detects top-30 Indian brand typosquatting.
+- **URL Trap Check:** Flags Content-Type APK/EXE downloads and HTML password/OTP form inputs.
+- **URL WHOIS:** Queries python-whois with 3s timeout and graceful fallback on failure.
+- **Offline Mode:** Toggleable Demo Replay Mode loads 6 Indian scam JSON presets.

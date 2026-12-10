@@ -1,0 +1,22 @@
+- **Phase 1: Skeleton + QR/UPI**
+  - Init /backend FastAPI app, unified schema models, and SQLite history.
+  - Init /frontend React, Vite, and Tailwind CSS application shell.
+  - Implement /api/scan/upi parsing pa, pn, am, mc and impersonation/payment traps.
+  - Implement /api/history and html5-qrcode client QR decoding flow.
+- **Phase 2: APK Static**
+  - Enforce 50MB upload cap, zip-bomb extraction cap, immediate os.remove().
+  - Inspect AndroidManifest.xml via zipfile and pyaxmlparser for dangerous permissions.
+  - Flag READ_SMS, RECEIVE_SMS, BIND_ACCESSIBILITY_SERVICE, REQUEST_INSTALL_PACKAGES, and package mismatch.
+  - Compute SHA-256 hash and regex-scan classes.dex for api.telegram.org/HTTP URLs.
+  - Expose /api/scan/apk returning unified schema and storing SQLite history.
+- **Phase 3: URL + Offline Demo**
+  - Implement httpx redirect tracer (max 10 hops, 3s timeout, no JS).
+  - Extract root domain via tldextract; rapidfuzz top-30 Indian brand typosquatting.
+  - Detect APK/EXE Content-Type traps, HTML password/OTP forms, and WHOIS (3s timeout).
+  - Expose /api/scan/url and /api/demo/presets serving 6 Indian scam presets.
+  - Wire toggleable Demo Replay Mode in frontend for offline replay.
+- **Phase 4: Dashboard UI + Edge-case testing**
+  - Build risk score readout, verdict badge, extracted data, and flags UI.
+  - Build UPI, URL, APK tabs, Demo toggle, and History view.
+  - Test malformed UPI strings, >50MB APKs, zip bombs, and redirect loops.
+  - Verify WHOIS timeout fallback, SSRF blocks, and Offline Demo Replay.

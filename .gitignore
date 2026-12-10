@@ -1,0 +1,17 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.pyc
+*.db
+*.db-wal
+*.db-shm
+temp_uploads/
+.pytest_cache/
+
+# Node
+node_modules/
+dist/
+
+# Environment
+.env
