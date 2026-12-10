@@ -76,6 +76,7 @@ class Phase1Tests(unittest.TestCase):
         cors_middlewares = [m for m in app.user_middleware if m.cls.__name__ == "CORSMiddleware"]
         self.assertEqual(len(cors_middlewares), 1)
         self.assertIn("http://localhost:5173", cors_middlewares[0].kwargs["allow_origins"])
+        self.assertIn("http://127.0.0.1:5173", cors_middlewares[0].kwargs["allow_origins"])
 
     def test_api_routes_registered(self) -> None:
         paths = {route.path for route in app.routes}

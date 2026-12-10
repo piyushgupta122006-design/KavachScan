@@ -8,7 +8,8 @@
 - **No Androguard:** Use zipfile and pyaxmlparser only; never install or import androguard.
 - **Minimal UI:** Never add extra charts, animations, or PDF export features.
 - **Scope Freeze:** Build only specified modules, endpoints, schema, and Offline Demo.
-- **QR Routing:** Decode QR via html5-qrcode; route upi:// to /api/scan/upi, http(s):// to /api/scan/url.
+- **QR Decode:** Webcam uses html5-qrcode; image files use jsqr canvas preprocessing plus html5-qrcode fallback.
+- **QR Routing:** Route decoded upi:// to /api/scan/upi and http(s):// to /api/scan/url.
 - **APK Size Cap:** Enforce 50MB max upload limit before parsing or full storage.
 - **Zip-Bomb Guard:** Enforce strict uncompressed byte cap before reading APK zip entries.
 - **Temp Cleanup:** Delete uploaded APK temp files immediately via try/finally os.remove().

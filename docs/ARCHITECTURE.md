@@ -12,7 +12,8 @@
 - **API APK:** POST /api/scan/apk scans multipart APK upload under 50MB limit.
 - **API Demo:** GET /api/demo/presets returns 6 pre-saved Indian scam JSON presets.
 - **API History:** GET /api/history fetches recent local SQLite scan records.
-- **QR Auto-Route:** html5-qrcode decodes QR; routes upi:// to /api/scan/upi, http(s):// to /api/scan/url.
+- **QR Decode:** Webcam uses html5-qrcode; uploaded images use jsqr canvas plus html5-qrcode fallback.
+- **QR Auto-Route:** Route upi:// to /api/scan/upi and http(s):// to /api/scan/url.
 - **UPI Parser:** Extracts pa, pn, am, mc parameters from decoded UPI payload.
 - **UPI Rules:** Flags brand impersonation in pa/pn and pre-filled am payment traps.
 - **APK Manifest:** Reads AndroidManifest.xml via zipfile + pyaxmlparser without extracting archive.

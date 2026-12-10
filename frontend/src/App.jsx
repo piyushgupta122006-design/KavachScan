@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Html5Qrcode } from "html5-qrcode";
+import { decodeQrImageFile } from "./utils/qrImageDecoder";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:8000";
 const CAMERA_CONTAINER_ID = "qr-camera-reader";
@@ -18,6 +19,48 @@ const SEVERITY_STYLES = {
   CRITICAL: "bg-rose-900/70 text-rose-200",
 };
 
+const INVALID_URL_CHARS = /[\s[\]()]/;
+const IPV4_HOST_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+const DOMAIN_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const TLD_RE = /^(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/;
+
+function isValidHostname(hostname) {
+  const host = (hostname || "").toLowerCase();
+  if (!host || host.length > 253 || host.startsWith(".") || host.endsWith(".")) {
+    return false;
+  }
+  if (IPV4_HOST_RE.test(host)) {
+    return host.split(".").every((octet) => Number(octet) <= 255);
+  }
+  const labels = host.split(".");
+  if (labels.length < 2) {
+    return false;
+  }
+  return (
+    labels.every((label) => DOMAIN_LABEL_RE.test(label)) &&
+    TLD_RE.test(labels[labels.length - 1])
+  );
+}
+
+function validateHttpUrl(rawValue) {
+  if (INVALID_URL_CHARS.test(rawValue)) {
+    return { valid: false, error: "Invalid URL: whitespace and brackets '[]()' are not allowed." };
+  }
+  let parsed;
+  try {
+    parsed = new URL(rawValue);
+  } catch {
+    return { valid: false, error: "Invalid URL format." };
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { valid: false, error: "Invalid URL scheme: only http:// and https:// are allowed." };
+  }
+  if (!isValidHostname(parsed.hostname)) {
+    return { valid: false, error: "Invalid URL hostname." };
+  }
+  return { valid: true, url: parsed.href };
+}
+
 export default function App() {
   const [manualInput, setManualInput] = useState("");
   const [decodedText, setDecodedText] = useState("");
@@ -28,46 +71,77 @@ export default function App() {
   const [result, setResult] = useState(null);
   const [history, setHistory] = useState([]);
 
+  const mountedRef = useRef(true);
   const cameraScannerRef = useRef(null);
+  const cameraLockRef = useRef(false);
+  const scanSequenceRef = useRef(0);
+
+  function clearScanState() {
+    setDecodedText("");
+    setResult(null);
+    setError("");
+    setNotice("");
+  }
 
   async function fetchHistory() {
     try {
       const res = await fetch(`${API_BASE}/api/history?limit=15`);
       if (!res.ok) return;
       const data = await res.json();
-      setHistory(Array.isArray(data) ? data : []);
+      if (mountedRef.current) {
+        setHistory(Array.isArray(data) ? data : []);
+      }
     } catch {
       // Backend may not be running yet; keep UI usable.
     }
   }
 
-  useEffect(() => {
-    fetchHistory();
-    return () => {
-      stopCamera();
-    };
-  }, []);
-
-  async function stopCamera() {
-    const scanner = cameraScannerRef.current;
-    cameraScannerRef.current = null;
-    setCameraActive(false);
+  async function safeStopAndClear(scanner) {
     if (!scanner) return;
     try {
       if (scanner.isScanning) {
         await scanner.stop();
       }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!msg.toLowerCase().includes("not running")) {
+        console.error("Webcam stop error:", err);
+      }
+    }
+    try {
       scanner.clear();
     } catch {
-      // Ignore cleanup errors if stream already closed.
+      // Ignore DOM clear errors when container already emptied.
     }
   }
 
+  async function stopCamera() {
+    if (cameraLockRef.current && !cameraScannerRef.current) {
+      return;
+    }
+    const scanner = cameraScannerRef.current;
+    cameraScannerRef.current = null;
+    if (mountedRef.current) {
+      setCameraActive(false);
+    }
+    if (!scanner) return;
+    await safeStopAndClear(scanner);
+  }
+
+  useEffect(() => {
+    mountedRef.current = true;
+    fetchHistory();
+    return () => {
+      mountedRef.current = false;
+      stopCamera();
+    };
+  }, []);
+
   async function handleDecodedPayload(rawPayload) {
+    const seq = ++scanSequenceRef.current;
     const trimmed = (rawPayload || "").trim();
+    clearScanState();
     setDecodedText(trimmed);
-    setError("");
-    setNotice("");
 
     if (!trimmed) {
       setError("Payload is empty. Scan a QR code or paste a UPI URI.");
@@ -77,15 +151,18 @@ export default function App() {
     const lowered = trimmed.toLowerCase();
 
     if (lowered.startsWith("http://") || lowered.startsWith("https://")) {
-      setResult(null);
+      const urlCheck = validateHttpUrl(trimmed);
+      if (!urlCheck.valid) {
+        setError(urlCheck.error);
+        return;
+      }
       setNotice(
-        `Detected URL QR (${trimmed}). Auto-routing to POST /api/scan/url will be enabled in Phase 3; Phase 1 only scans upi:// payloads.`
+        `Detected URL QR (${urlCheck.url}). Auto-routing to POST /api/scan/url will be enabled in Phase 3; Phase 1 only scans upi:// payloads.`
       );
       return;
     }
 
     if (!lowered.startsWith("upi://")) {
-      setResult(null);
       setError("Unsupported QR scheme. Expected 'upi://' (or 'http(s)://' in Phase 3).");
       return;
     }
@@ -101,74 +178,108 @@ export default function App() {
       if (!res.ok) {
         throw new Error(data.detail || "Failed to inspect UPI payload.");
       }
-      setResult(data);
-      await fetchHistory();
+      if (mountedRef.current && seq === scanSequenceRef.current) {
+        setResult(data);
+        await fetchHistory();
+      }
     } catch (err) {
-      setResult(null);
-      setError(err instanceof Error ? err.message : "Network error reaching backend.");
+      if (mountedRef.current && seq === scanSequenceRef.current) {
+        setResult(null);
+        setError(err instanceof Error ? err.message : "Network error reaching backend.");
+      }
     } finally {
-      setLoading(false);
+      if (mountedRef.current && seq === scanSequenceRef.current) {
+        setLoading(false);
+      }
     }
   }
 
   async function startCamera() {
-    setError("");
-    setNotice("");
-    await stopCamera();
+    if (cameraLockRef.current || cameraScannerRef.current) {
+      return;
+    }
+    cameraLockRef.current = true;
+    clearScanState();
+    setCameraActive(true);
 
     const scanner = new Html5Qrcode(CAMERA_CONTAINER_ID);
     cameraScannerRef.current = scanner;
+    let decodedHandled = false;
+
     try {
       await scanner.start(
         { facingMode: "environment" },
         { fps: 10, qrbox: { width: 240, height: 240 } },
         async (decoded) => {
+          if (decodedHandled || !mountedRef.current) return;
+          decodedHandled = true;
           await stopCamera();
-          setManualInput(decoded);
-          await handleDecodedPayload(decoded);
+          if (mountedRef.current) {
+            setManualInput(decoded);
+            await handleDecodedPayload(decoded);
+          }
         },
         () => {}
       );
-      setCameraActive(true);
+      if (!mountedRef.current || cameraScannerRef.current !== scanner) {
+        if (cameraScannerRef.current === scanner) {
+          cameraScannerRef.current = null;
+        }
+        await safeStopAndClear(scanner);
+        return;
+      }
     } catch (err) {
+      console.error("Webcam QR start error:", err);
       cameraScannerRef.current = null;
-      setCameraActive(false);
-      setError(
-        err instanceof Error
-          ? `Camera start failed: ${err.message}`
-          : "Unable to access webcam. Use QR image upload or manual paste."
-      );
+      await safeStopAndClear(scanner);
+      if (mountedRef.current) {
+        setCameraActive(false);
+        setError(
+          err instanceof Error
+            ? `Camera start failed: ${err.message}`
+            : "Unable to access webcam. Use QR image upload or manual paste."
+        );
+      }
+    } finally {
+      cameraLockRef.current = false;
     }
   }
 
   async function handleFileUpload(event) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
+    const inputEl = event.target;
+    const file = inputEl.files?.[0];
+    clearScanState();
 
-    setError("");
-    setNotice("");
-    await stopCamera();
+    if (!file) {
+      inputEl.value = "";
+      return;
+    }
 
-    const fileScanner = new Html5Qrcode(FILE_CONTAINER_ID);
     try {
-      const decoded = await fileScanner.scanFile(file, false);
-      setManualInput(decoded);
-      await handleDecodedPayload(decoded);
-    } catch {
-      setResult(null);
-      setError("Could not decode a QR code from the selected image.");
-    } finally {
-      try {
-        fileScanner.clear();
-      } catch {
-        // Ignore clear error.
+      await stopCamera();
+      const decoded = await decodeQrImageFile(file, FILE_CONTAINER_ID);
+      if (mountedRef.current) {
+        setManualInput(decoded);
+        await handleDecodedPayload(decoded);
       }
+    } catch (err) {
+      console.error("QR image upload failed:", err);
+      if (mountedRef.current) {
+        setResult(null);
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Could not decode a QR code from the selected image."
+        );
+      }
+    } finally {
+      inputEl.value = "";
     }
   }
 
   function handleManualSubmit(event) {
     event.preventDefault();
+    clearScanState();
     handleDecodedPayload(manualInput);
   }
 
@@ -215,7 +326,7 @@ export default function App() {
                   Upload QR Image
                   <input
                     type="file"
-                    accept="image/*"
+                    accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
                     onChange={handleFileUpload}
                     className="hidden"
                   />
@@ -227,10 +338,14 @@ export default function App() {
                 className={
                   cameraActive
                     ? "rounded border border-slate-700 overflow-hidden bg-black min-h-56"
-                    : "hidden"
+                    : "h-0 overflow-hidden pointer-events-none"
                 }
               />
-              <div id={FILE_CONTAINER_ID} className="hidden" />
+              <div
+                id={FILE_CONTAINER_ID}
+                aria-hidden="true"
+                className="fixed -left-[9999px] top-0 w-64 h-64 overflow-hidden pointer-events-none opacity-0"
+              />
             </div>
 
             <form onSubmit={handleManualSubmit} className="space-y-3">
@@ -372,7 +487,11 @@ export default function App() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setResult(item.report)}
+                  onClick={() => {
+                    clearScanState();
+                    setDecodedText(item.target);
+                    setResult(item.report);
+                  }}
                   className="w-full text-left px-3 py-2.5 hover:bg-slate-900 flex items-center justify-between gap-4 cursor-pointer"
                 >
                   <div className="min-w-0">

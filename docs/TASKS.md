@@ -1,8 +1,8 @@
 - **Phase 1: Skeleton + QR/UPI**
-  - Init /backend FastAPI app, unified schema models, and SQLite history.
-  - Init /frontend React, Vite, and Tailwind CSS application shell.
-  - Implement /api/scan/upi parsing pa, pn, am, mc and impersonation/payment traps.
-  - Implement /api/history and html5-qrcode client QR decoding flow.
+  - [x] Init /backend FastAPI app, unified schema models, and SQLite history.
+  - [x] Init /frontend React, Vite, and Tailwind CSS application shell.
+  - [x] Implement /api/scan/upi parsing pa, pn, am, mc and impersonation/payment traps.
+  - [x] Implement /api/history and html5-qrcode client QR decoding flow.
 - **Phase 2: APK Static**
   - Enforce 50MB upload cap, zip-bomb extraction cap, immediate os.remove().
   - Inspect AndroidManifest.xml via zipfile and pyaxmlparser for dangerous permissions.
