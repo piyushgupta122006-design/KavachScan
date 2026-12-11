@@ -4,11 +4,11 @@
   - [x] Implement /api/scan/upi parsing pa, pn, am, mc and impersonation/payment traps.
   - [x] Implement /api/history and html5-qrcode client QR decoding flow.
 - **Phase 2: APK Static**
-  - Enforce 50MB upload cap, zip-bomb extraction cap, immediate os.remove().
-  - Inspect AndroidManifest.xml via zipfile and pyaxmlparser for dangerous permissions.
-  - Flag READ_SMS, RECEIVE_SMS, BIND_ACCESSIBILITY_SERVICE, REQUEST_INSTALL_PACKAGES, and package mismatch.
-  - Compute SHA-256 hash and regex-scan classes.dex for api.telegram.org/HTTP URLs.
-  - Expose /api/scan/apk returning unified schema and storing SQLite history.
+  - [x] Enforce 50MB upload cap, zip-bomb extraction cap, immediate os.remove().
+  - [x] Inspect AndroidManifest.xml via zipfile and pyaxmlparser for dangerous permissions.
+  - [x] Flag READ_SMS, RECEIVE_SMS, BIND_ACCESSIBILITY_SERVICE, REQUEST_INSTALL_PACKAGES, and package mismatch.
+  - [x] Compute SHA-256 hash and regex-scan classes.dex for api.telegram.org/HTTP URLs.
+  - [x] Expose /api/scan/apk returning unified schema and storing SQLite history.
 - **Phase 3: URL + Offline Demo**
   - Implement httpx redirect tracer (max 10 hops, 3s timeout, no JS).
   - Extract root domain via tldextract; rapidfuzz top-30 Indian brand typosquatting.

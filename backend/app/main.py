@@ -1,8 +1,9 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.db import get_history, init_db, save_scan
+from app.scanners.apk_scanner import ApkSizeLimitError, save_upload_and_scan
 from app.scanners.upi_scanner import scan_upi
 from app.schemas import HistoryRecord, ScanResult, UpiScanRequest
 
@@ -35,6 +36,23 @@ def scan_upi_endpoint(request: UpiScanRequest) -> ScanResult:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     target = result.extracted_data.get("pa") or request.payload
+    save_scan(target=str(target), result=result)
+    return result
+
+
+@app.post("/api/scan/apk", response_model=ScanResult)
+async def scan_apk_endpoint(file: UploadFile = File(...)) -> ScanResult:
+    """Inspect a multipart-uploaded APK statically and persist the report to local SQLite."""
+    try:
+        result = await save_upload_and_scan(file)
+    except ApkSizeLimitError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    filename = result.extracted_data.get("filename")
+    package_name = result.extracted_data.get("package_name")
+    target = f"{filename} ({package_name})" if filename and package_name else (filename or package_name or "upload.apk")
     save_scan(target=str(target), result=result)
     return result
 

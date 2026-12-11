@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Html5Qrcode } from "html5-qrcode";
+import ApkScannerTab from "./components/ApkScannerTab";
 import { decodeQrImageFile } from "./utils/qrImageDecoder";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:8000";
@@ -62,6 +63,7 @@ function validateHttpUrl(rawValue) {
 }
 
 export default function App() {
+  const [activeTab, setActiveTab] = useState("upi");
   const [manualInput, setManualInput] = useState("");
   const [decodedText, setDecodedText] = useState("");
   const [cameraActive, setCameraActive] = useState(false);
@@ -81,6 +83,15 @@ export default function App() {
     setResult(null);
     setError("");
     setNotice("");
+  }
+
+  async function switchTab(tab) {
+    if (tab === activeTab) return;
+    if (activeTab === "upi") {
+      await stopCamera();
+    }
+    clearScanState();
+    setActiveTab(tab);
   }
 
   async function fetchHistory() {
@@ -290,7 +301,7 @@ export default function App() {
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-white">KavachScan</h1>
             <p className="text-sm text-slate-400">
-              Local-First QR/UPI Pre-Click Fraud Inspector (Phase 1)
+              Local-First QR/UPI &amp; APK Static Fraud Inspector
             </p>
           </div>
           <span className="text-xs font-mono px-2.5 py-1 rounded bg-slate-900 border border-slate-800 text-slate-300 w-fit">
@@ -298,8 +309,34 @@ export default function App() {
           </span>
         </header>
 
+        <nav aria-label="Scanner tabs" className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => switchTab("upi")}
+            className={`px-4 py-2 text-sm font-medium rounded border cursor-pointer ${
+              activeTab === "upi"
+                ? "bg-indigo-600 text-white border-indigo-500"
+                : "bg-slate-900 text-slate-300 border-slate-800 hover:bg-slate-800"
+            }`}
+          >
+            QR / UPI
+          </button>
+          <button
+            type="button"
+            onClick={() => switchTab("apk")}
+            className={`px-4 py-2 text-sm font-medium rounded border cursor-pointer ${
+              activeTab === "apk"
+                ? "bg-indigo-600 text-white border-indigo-500"
+                : "bg-slate-900 text-slate-300 border-slate-800 hover:bg-slate-800"
+            }`}
+          >
+            APK Static
+          </button>
+        </nav>
+
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <section className="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-5">
+          {activeTab === "upi" ? (
+            <section className="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-5">
             <h2 className="text-base font-semibold text-white">1. QR Decode & UPI Input</h2>
 
             <div className="space-y-3">
@@ -388,14 +425,35 @@ export default function App() {
               </div>
             )}
           </section>
+          ) : (
+            <ApkScannerTab
+              apiBase={API_BASE}
+              onScanStart={clearScanState}
+              onScanSuccess={async (data) => {
+                if (mountedRef.current) {
+                  setResult(data);
+                  await fetchHistory();
+                }
+              }}
+            />
+          )}
 
           <section className="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-4">
             <h2 className="text-base font-semibold text-white">2. Inspection Result</h2>
 
             {!result ? (
               <p className="text-sm text-slate-400">
-                Scan a QR code or submit a <code className="text-slate-300">upi://</code> string to
-                view risk score, verdict, extracted parameters, and triggered flags.
+                {activeTab === "upi" ? (
+                  <>
+                    Scan a QR code or submit a <code className="text-slate-300">upi://</code> string
+                    to view risk score, verdict, extracted parameters, and triggered flags.
+                  </>
+                ) : (
+                  <>
+                    Upload a <code className="text-slate-300">.apk</code> package to inspect its
+                    manifest permissions, spoofing indicators, SHA-256, and DEX URLs.
+                  </>
+                )}
               </p>
             ) : (
               <div className="space-y-4">

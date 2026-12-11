@@ -7,6 +7,7 @@ __pycache__/
 *.db-wal
 *.db-shm
 temp_uploads/
+backend/temp_uploads/
 .pytest_cache/
 
 # Node
