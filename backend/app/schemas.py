@@ -35,6 +35,22 @@ class UpiScanRequest(BaseModel):
     payload: str = Field(..., min_length=1, max_length=2048)
 
 
+class UrlScanRequest(BaseModel):
+    url: str = Field(..., min_length=1, max_length=2048)
+
+
+class DemoPreset(BaseModel):
+    id: str
+    title: str
+    description: str
+    category: Category
+    target: str
+    risk_score: int = Field(ge=0, le=100)
+    verdict: Verdict
+    extracted_data: dict[str, Any]
+    flags: list[ScanFlag]
+
+
 class HistoryRecord(BaseModel):
     id: int
     created_at: str

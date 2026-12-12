@@ -3,9 +3,11 @@ from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.db import get_history, init_db, save_scan
+from app.demo_presets import get_demo_presets
 from app.scanners.apk_scanner import ApkSizeLimitError, save_upload_and_scan
 from app.scanners.upi_scanner import scan_upi
-from app.schemas import HistoryRecord, ScanResult, UpiScanRequest
+from app.scanners.url_scanner import scan_url
+from app.schemas import DemoPreset, HistoryRecord, ScanResult, UpiScanRequest, UrlScanRequest
 
 
 @asynccontextmanager
@@ -55,6 +57,25 @@ async def scan_apk_endpoint(file: UploadFile = File(...)) -> ScanResult:
     target = f"{filename} ({package_name})" if filename and package_name else (filename or package_name or "upload.apk")
     save_scan(target=str(target), result=result)
     return result
+
+
+@app.post("/api/scan/url", response_model=ScanResult)
+def scan_url_endpoint(request: UrlScanRequest) -> ScanResult:
+    """Inspect a URL for redirects, typosquatting, download traps, and credential forms."""
+    try:
+        result = scan_url(request.url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    target = result.extracted_data.get("final_url") or request.url
+    save_scan(target=str(target), result=result)
+    return result
+
+
+@app.get("/api/demo/presets", response_model=list[DemoPreset])
+def demo_presets_endpoint() -> list[DemoPreset]:
+    """Return 6 precomputed offline Indian scam and safe presets for Demo Replay Mode."""
+    return get_demo_presets()
 
 
 @app.get("/api/history", response_model=list[HistoryRecord])

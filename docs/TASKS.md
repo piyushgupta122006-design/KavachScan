@@ -10,11 +10,11 @@
   - [x] Compute SHA-256 hash and regex-scan classes.dex for api.telegram.org/HTTP URLs.
   - [x] Expose /api/scan/apk returning unified schema and storing SQLite history.
 - **Phase 3: URL + Offline Demo**
-  - Implement httpx redirect tracer (max 10 hops, 3s timeout, no JS).
-  - Extract root domain via tldextract; rapidfuzz top-30 Indian brand typosquatting.
-  - Detect APK/EXE Content-Type traps, HTML password/OTP forms, and WHOIS (3s timeout).
-  - Expose /api/scan/url and /api/demo/presets serving 6 Indian scam presets.
-  - Wire toggleable Demo Replay Mode in frontend for offline replay.
+  - [x] Implement httpx redirect tracer (max 10 hops, 3s timeout, no JS).
+  - [x] Extract root domain via tldextract; rapidfuzz top-30 Indian brand typosquatting.
+  - [x] Detect APK/EXE Content-Type traps, HTML password/OTP forms, and WHOIS (3s timeout).
+  - [x] Expose /api/scan/url and /api/demo/presets serving 6 Indian scam presets.
+  - [x] Wire toggleable Demo Replay Mode in frontend for offline replay.
 - **Phase 4: Dashboard UI + Edge-case testing**
   - Build risk score readout, verdict badge, extracted data, and flags UI.
   - Build UPI, URL, APK tabs, Demo toggle, and History view.

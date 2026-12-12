@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Html5Qrcode } from "html5-qrcode";
 import ApkScannerTab from "./components/ApkScannerTab";
+import UrlScannerTab from "./components/UrlScannerTab";
 import { decodeQrImageFile } from "./utils/qrImageDecoder";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:8000";
@@ -68,10 +69,14 @@ export default function App() {
   const [decodedText, setDecodedText] = useState("");
   const [cameraActive, setCameraActive] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [result, setResult] = useState(null);
   const [history, setHistory] = useState([]);
+  const [demoMode, setDemoMode] = useState(false);
+  const [demoPresets, setDemoPresets] = useState([]);
+  const [demoLoading, setDemoLoading] = useState(false);
+  const [demoError, setDemoError] = useState("");
+  const [activePresetId, setActivePresetId] = useState(null);
 
   const mountedRef = useRef(true);
   const cameraScannerRef = useRef(null);
@@ -82,7 +87,7 @@ export default function App() {
     setDecodedText("");
     setResult(null);
     setError("");
-    setNotice("");
+    setActivePresetId(null);
   }
 
   async function switchTab(tab) {
@@ -105,6 +110,55 @@ export default function App() {
     } catch {
       // Backend may not be running yet; keep UI usable.
     }
+  }
+
+  async function toggleDemoMode() {
+    const nextMode = !demoMode;
+    setDemoMode(nextMode);
+    if (!nextMode) {
+      setDemoError("");
+      return;
+    }
+    if (demoPresets.length > 0 || demoLoading) {
+      return;
+    }
+    setDemoLoading(true);
+    setDemoError("");
+    try {
+      const res = await fetch(`${API_BASE}/api/demo/presets`);
+      if (!res.ok) {
+        throw new Error(`Failed to load demo presets (HTTP ${res.status}).`);
+      }
+      const data = await res.json();
+      if (mountedRef.current) {
+        setDemoPresets(Array.isArray(data) ? data : []);
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setDemoError(
+          err instanceof Error ? err.message : "Failed to load demo presets."
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setDemoLoading(false);
+      }
+    }
+  }
+
+  async function replayDemoPreset(preset) {
+    await stopCamera();
+    clearScanState();
+    setActivePresetId(preset.id);
+    setActiveTab(preset.category.toLowerCase());
+    setDecodedText(preset.target);
+    setResult({
+      risk_score: preset.risk_score,
+      verdict: preset.verdict,
+      category: preset.category,
+      extracted_data: preset.extracted_data,
+      flags: preset.flags,
+    });
   }
 
   async function safeStopAndClear(scanner) {
@@ -167,14 +221,37 @@ export default function App() {
         setError(urlCheck.error);
         return;
       }
-      setNotice(
-        `Detected URL QR (${urlCheck.url}). Auto-routing to POST /api/scan/url will be enabled in Phase 3; Phase 1 only scans upi:// payloads.`
-      );
+
+      setLoading(true);
+      try {
+        const res = await fetch(`${API_BASE}/api/scan/url`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: urlCheck.url }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.detail || "Failed to inspect URL payload.");
+        }
+        if (mountedRef.current && seq === scanSequenceRef.current) {
+          setResult(data);
+          await fetchHistory();
+        }
+      } catch (err) {
+        if (mountedRef.current && seq === scanSequenceRef.current) {
+          setResult(null);
+          setError(err instanceof Error ? err.message : "Network error reaching backend.");
+        }
+      } finally {
+        if (mountedRef.current && seq === scanSequenceRef.current) {
+          setLoading(false);
+        }
+      }
       return;
     }
 
     if (!lowered.startsWith("upi://")) {
-      setError("Unsupported QR scheme. Expected 'upi://' (or 'http(s)://' in Phase 3).");
+      setError("Unsupported QR scheme. Expected 'upi://' or 'http(s)://'.");
       return;
     }
 
@@ -301,13 +378,90 @@ export default function App() {
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-white">KavachScan</h1>
             <p className="text-sm text-slate-400">
-              Local-First QR/UPI &amp; APK Static Fraud Inspector
+              Local-First QR/UPI, URL &amp; APK Static Fraud Inspector
             </p>
           </div>
-          <span className="text-xs font-mono px-2.5 py-1 rounded bg-slate-900 border border-slate-800 text-slate-300 w-fit">
-            API: {API_BASE}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleDemoMode}
+              className={`text-xs font-medium px-3 py-1.5 rounded border cursor-pointer ${
+                demoMode
+                  ? "bg-amber-600/20 border-amber-500 text-amber-200"
+                  : "bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800"
+              }`}
+            >
+              Demo Replay Mode: {demoMode ? "ON" : "OFF"}
+            </button>
+            <span className="text-xs font-mono px-2.5 py-1 rounded bg-slate-900 border border-slate-800 text-slate-300 w-fit">
+              API: {API_BASE}
+            </span>
+          </div>
         </header>
+
+        {demoMode && (
+          <section className="bg-slate-900 border border-amber-700/60 rounded-lg p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-amber-200">
+                  Offline Demo Replay Presets (Zero Internet Required)
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Select any Indian scam or safe baseline preset to replay its forensic breakdown immediately.
+                </p>
+              </div>
+              <span className="text-xs font-mono text-amber-300">
+                {demoPresets.length} presets
+              </span>
+            </div>
+
+            {demoLoading && (
+              <p className="text-xs text-slate-400">Loading presets...</p>
+            )}
+
+            {demoError && (
+              <div className="rounded border border-rose-700 bg-rose-950/60 p-2.5 text-xs text-rose-200">
+                {demoError}
+              </div>
+            )}
+
+            {demoPresets.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {demoPresets.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => replayDemoPreset(preset)}
+                    className={`text-left rounded border p-3 space-y-1.5 cursor-pointer transition-colors ${
+                      activePresetId === preset.id
+                        ? "bg-slate-950 border-amber-500"
+                        : "bg-slate-950 border-slate-800 hover:border-slate-600"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
+                        {preset.category}
+                      </span>
+                      <span
+                        className={`text-[11px] px-2 py-0.5 rounded border font-semibold ${
+                          VERDICT_STYLES[preset.verdict] || "bg-slate-800 text-slate-200 border-slate-700"
+                        }`}
+                      >
+                        {preset.verdict} ({preset.risk_score})
+                      </span>
+                    </div>
+                    <div className="text-sm font-medium text-slate-100 truncate">
+                      {preset.title}
+                    </div>
+                    <div className="text-xs text-slate-400 line-clamp-2">
+                      {preset.description}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
 
         <nav aria-label="Scanner tabs" className="flex gap-2">
           <button
@@ -320,6 +474,17 @@ export default function App() {
             }`}
           >
             QR / UPI
+          </button>
+          <button
+            type="button"
+            onClick={() => switchTab("url")}
+            className={`px-4 py-2 text-sm font-medium rounded border cursor-pointer ${
+              activeTab === "url"
+                ? "bg-indigo-600 text-white border-indigo-500"
+                : "bg-slate-900 text-slate-300 border-slate-800 hover:bg-slate-800"
+            }`}
+          >
+            URL Inspector
           </button>
           <button
             type="button"
@@ -413,18 +578,24 @@ export default function App() {
               </div>
             )}
 
-            {notice && (
-              <div className="rounded border border-amber-700 bg-amber-950/60 p-3 text-sm text-amber-200">
-                {notice}
-              </div>
-            )}
-
             {error && (
               <div className="rounded border border-rose-700 bg-rose-950/60 p-3 text-sm text-rose-200">
                 {error}
               </div>
             )}
           </section>
+          ) : activeTab === "url" ? (
+            <UrlScannerTab
+              apiBase={API_BASE}
+              onScanStart={clearScanState}
+              onScanSuccess={async (data, targetUrl) => {
+                if (mountedRef.current) {
+                  setDecodedText(data?.extracted_data?.final_url || targetUrl || "");
+                  setResult(data);
+                  await fetchHistory();
+                }
+              }}
+            />
           ) : (
             <ApkScannerTab
               apiBase={API_BASE}
@@ -445,8 +616,14 @@ export default function App() {
               <p className="text-sm text-slate-400">
                 {activeTab === "upi" ? (
                   <>
-                    Scan a QR code or submit a <code className="text-slate-300">upi://</code> string
-                    to view risk score, verdict, extracted parameters, and triggered flags.
+                    Scan a QR code or submit a <code className="text-slate-300">upi://</code> or{" "}
+                    <code className="text-slate-300">http(s)://</code> string to view risk score,
+                    verdict, extracted parameters, and triggered flags.
+                  </>
+                ) : activeTab === "url" ? (
+                  <>
+                    Submit an <code className="text-slate-300">http(s)://</code> URL to inspect
+                    redirects, Indian brand typosquatting, download traps, HTML forms, and WHOIS age.
                   </>
                 ) : (
                   <>
