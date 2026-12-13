@@ -84,3 +84,29 @@ def get_history(limit: int = 25, db_path: Path = DB_PATH) -> list[dict[str, Any]
             }
         )
     return records
+
+
+def get_history_item(scan_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    """Fetch a single scan history record by ID."""
+    with closing(sqlite3.connect(db_path, timeout=5.0)) as conn:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            """
+            SELECT id, created_at, category, target, verdict, risk_score, report_json
+            FROM scan_history
+            WHERE id = ?
+            """,
+            (int(scan_id),),
+        ).fetchone()
+
+    if row is None:
+        return None
+    return {
+        "id": row["id"],
+        "created_at": row["created_at"],
+        "category": row["category"],
+        "target": row["target"],
+        "verdict": row["verdict"],
+        "risk_score": row["risk_score"],
+        "report": json.loads(row["report_json"]),
+    }

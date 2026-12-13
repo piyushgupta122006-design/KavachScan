@@ -1,33 +1,35 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { normalizeAndValidateUrl } from "../utils/urlValidation";
 
-export default function UrlScannerTab({ apiBase, onScanStart, onScanSuccess }) {
-  const [urlInput, setUrlInput] = useState("");
+export default function UrlScannerTab({
+  apiBase,
+  syncedUrl,
+  onScanStart,
+  onScanSuccess,
+}) {
+  const [urlInput, setUrlInput] = useState(syncedUrl?.value || "");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!syncedUrl) return;
+    setUrlInput(syncedUrl.value || "");
+    setError("");
+  }, [syncedUrl]);
 
   async function handleSubmit(event) {
     event.preventDefault();
     if (loading) return;
 
-    const trimmed = urlInput.trim();
-    if (!trimmed) {
-      setError("Please enter a URL starting with http:// or https://.");
+    const urlCheck = normalizeAndValidateUrl(urlInput, {
+      allowBareDomain: true,
+    });
+    if (!urlCheck.valid) {
+      setError(urlCheck.error);
       return;
     }
 
-    let parsed;
-    try {
-      parsed = new URL(trimmed);
-    } catch {
-      setError("Invalid URL format.");
-      return;
-    }
-
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      setError("Invalid URL scheme: only http:// and https:// are allowed.");
-      return;
-    }
-
+    setUrlInput(urlCheck.url);
     setError("");
     onScanStart?.();
     setLoading(true);
@@ -36,7 +38,7 @@ export default function UrlScannerTab({ apiBase, onScanStart, onScanSuccess }) {
       const res = await fetch(`${apiBase}/api/scan/url`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: parsed.href }),
+        body: JSON.stringify({ url: urlCheck.url }),
       });
 
       let data = null;
@@ -52,7 +54,7 @@ export default function UrlScannerTab({ apiBase, onScanStart, onScanSuccess }) {
         );
       }
 
-      await onScanSuccess?.(data, parsed.href);
+      await onScanSuccess?.(data, urlCheck.url);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Network error reaching backend."
@@ -83,10 +85,10 @@ export default function UrlScannerTab({ apiBase, onScanStart, onScanSuccess }) {
         </label>
         <input
           id="url-scanner-input"
-          type="url"
+          type="text"
           value={urlInput}
           onChange={(e) => setUrlInput(e.target.value)}
-          placeholder="https://sbi-kyc-update.xyz/login"
+          placeholder="https://sbi-kyc-update.xyz/login or github.com/login"
           disabled={loading}
           className="w-full rounded bg-slate-950 border border-slate-700 px-3 py-2 text-sm font-mono text-slate-100 focus:outline-none focus:border-indigo-500 disabled:opacity-50"
         />

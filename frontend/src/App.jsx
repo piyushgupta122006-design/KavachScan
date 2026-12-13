@@ -1,77 +1,28 @@
 import { useEffect, useRef, useState } from "react";
 import { Html5Qrcode } from "html5-qrcode";
 import ApkScannerTab from "./components/ApkScannerTab";
+import HistoryPanel from "./components/HistoryPanel";
+import ResultPanel from "./components/ResultPanel";
 import UrlScannerTab from "./components/UrlScannerTab";
 import { decodeQrImageFile } from "./utils/qrImageDecoder";
+import { VERDICT_STYLES } from "./utils/styles";
+import { normalizeAndValidateUrl } from "./utils/urlValidation";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:8000";
 const CAMERA_CONTAINER_ID = "qr-camera-reader";
 const FILE_CONTAINER_ID = "qr-file-reader";
 
-const VERDICT_STYLES = {
-  SAFE: "bg-emerald-950/70 text-emerald-300 border-emerald-700",
-  SUSPICIOUS: "bg-amber-950/70 text-amber-300 border-amber-700",
-  DANGER: "bg-rose-950/70 text-rose-300 border-rose-700",
-};
-
-const SEVERITY_STYLES = {
-  LOW: "bg-slate-800 text-slate-300",
-  MEDIUM: "bg-amber-900/60 text-amber-200",
-  HIGH: "bg-orange-900/60 text-orange-200",
-  CRITICAL: "bg-rose-900/70 text-rose-200",
-};
-
-const INVALID_URL_CHARS = /[\s[\]()]/;
-const IPV4_HOST_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
-const DOMAIN_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-const TLD_RE = /^(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/;
-
-function isValidHostname(hostname) {
-  const host = (hostname || "").toLowerCase();
-  if (!host || host.length > 253 || host.startsWith(".") || host.endsWith(".")) {
-    return false;
-  }
-  if (IPV4_HOST_RE.test(host)) {
-    return host.split(".").every((octet) => Number(octet) <= 255);
-  }
-  const labels = host.split(".");
-  if (labels.length < 2) {
-    return false;
-  }
-  return (
-    labels.every((label) => DOMAIN_LABEL_RE.test(label)) &&
-    TLD_RE.test(labels[labels.length - 1])
-  );
-}
-
-function validateHttpUrl(rawValue) {
-  if (INVALID_URL_CHARS.test(rawValue)) {
-    return { valid: false, error: "Invalid URL: whitespace and brackets '[]()' are not allowed." };
-  }
-  let parsed;
-  try {
-    parsed = new URL(rawValue);
-  } catch {
-    return { valid: false, error: "Invalid URL format." };
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    return { valid: false, error: "Invalid URL scheme: only http:// and https:// are allowed." };
-  }
-  if (!isValidHostname(parsed.hostname)) {
-    return { valid: false, error: "Invalid URL hostname." };
-  }
-  return { valid: true, url: parsed.href };
-}
-
 export default function App() {
   const [activeTab, setActiveTab] = useState("upi");
   const [manualInput, setManualInput] = useState("");
+  const [urlSyncState, setUrlSyncState] = useState({ value: "", seq: 0 });
   const [decodedText, setDecodedText] = useState("");
   const [cameraActive, setCameraActive] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState(null);
   const [history, setHistory] = useState([]);
+  const [activeHistoryId, setActiveHistoryId] = useState(null);
   const [demoMode, setDemoMode] = useState(false);
   const [demoPresets, setDemoPresets] = useState([]);
   const [demoLoading, setDemoLoading] = useState(false);
@@ -88,6 +39,7 @@ export default function App() {
     setResult(null);
     setError("");
     setActivePresetId(null);
+    setActiveHistoryId(null);
   }
 
   async function switchTab(tab) {
@@ -117,6 +69,9 @@ export default function App() {
     setDemoMode(nextMode);
     if (!nextMode) {
       setDemoError("");
+      clearScanState();
+      setManualInput("");
+      setUrlSyncState((prev) => ({ value: "", seq: prev.seq + 1 }));
       return;
     }
     if (demoPresets.length > 0 || demoLoading) {
@@ -150,8 +105,22 @@ export default function App() {
     await stopCamera();
     clearScanState();
     setActivePresetId(preset.id);
-    setActiveTab(preset.category.toLowerCase());
-    setDecodedText(preset.target);
+
+    const nextTab = preset.category.toLowerCase();
+    setActiveTab(nextTab);
+
+    if (nextTab === "upi") {
+      const upiPayload = preset.extracted_data?.raw_uri || preset.target || "";
+      setManualInput(upiPayload);
+      setDecodedText(upiPayload);
+    } else if (nextTab === "url") {
+      const urlTarget = preset.target || "";
+      setUrlSyncState((prev) => ({ value: urlTarget, seq: prev.seq + 1 }));
+      setDecodedText(urlTarget);
+    } else {
+      setDecodedText(preset.target || "");
+    }
+
     setResult({
       risk_score: preset.risk_score,
       verdict: preset.verdict,
@@ -159,6 +128,30 @@ export default function App() {
       extracted_data: preset.extracted_data,
       flags: preset.flags,
     });
+  }
+
+  async function handleSelectHistory(item) {
+    await stopCamera();
+    setError("");
+    setActivePresetId(null);
+    setActiveHistoryId(item.id);
+
+    if (item.report) {
+      setResult(item.report);
+      return;
+    }
+
+    setResult(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/history/${item.id}`);
+      if (!res.ok) return;
+      const detail = await res.json();
+      if (mountedRef.current && detail?.report) {
+        setResult(detail.report);
+      }
+    } catch {
+      // Keep UI responsive if history detail fetch fails.
+    }
   }
 
   async function safeStopAndClear(scanner) {
@@ -216,7 +209,7 @@ export default function App() {
     const lowered = trimmed.toLowerCase();
 
     if (lowered.startsWith("http://") || lowered.startsWith("https://")) {
-      const urlCheck = validateHttpUrl(trimmed);
+      const urlCheck = normalizeAndValidateUrl(trimmed, { allowBareDomain: false });
       if (!urlCheck.valid) {
         setError(urlCheck.error);
         return;
@@ -415,9 +408,7 @@ export default function App() {
               </span>
             </div>
 
-            {demoLoading && (
-              <p className="text-xs text-slate-400">Loading presets...</p>
-            )}
+            {demoLoading && <p className="text-xs text-slate-400">Loading presets...</p>}
 
             {demoError && (
               <div className="rounded border border-rose-700 bg-rose-950/60 p-2.5 text-xs text-rose-200">
@@ -444,7 +435,8 @@ export default function App() {
                       </span>
                       <span
                         className={`text-[11px] px-2 py-0.5 rounded border font-semibold ${
-                          VERDICT_STYLES[preset.verdict] || "bg-slate-800 text-slate-200 border-slate-700"
+                          VERDICT_STYLES[preset.verdict] ||
+                          "bg-slate-800 text-slate-200 border-slate-700"
                         }`}
                       >
                         {preset.verdict} ({preset.risk_score})
@@ -463,130 +455,116 @@ export default function App() {
           </section>
         )}
 
-        <nav aria-label="Scanner tabs" className="flex gap-2">
-          <button
-            type="button"
-            onClick={() => switchTab("upi")}
-            className={`px-4 py-2 text-sm font-medium rounded border cursor-pointer ${
-              activeTab === "upi"
-                ? "bg-indigo-600 text-white border-indigo-500"
-                : "bg-slate-900 text-slate-300 border-slate-800 hover:bg-slate-800"
-            }`}
-          >
-            QR / UPI
-          </button>
-          <button
-            type="button"
-            onClick={() => switchTab("url")}
-            className={`px-4 py-2 text-sm font-medium rounded border cursor-pointer ${
-              activeTab === "url"
-                ? "bg-indigo-600 text-white border-indigo-500"
-                : "bg-slate-900 text-slate-300 border-slate-800 hover:bg-slate-800"
-            }`}
-          >
-            URL Inspector
-          </button>
-          <button
-            type="button"
-            onClick={() => switchTab("apk")}
-            className={`px-4 py-2 text-sm font-medium rounded border cursor-pointer ${
-              activeTab === "apk"
-                ? "bg-indigo-600 text-white border-indigo-500"
-                : "bg-slate-900 text-slate-300 border-slate-800 hover:bg-slate-800"
-            }`}
-          >
-            APK Static
-          </button>
+        <nav aria-label="Scanner tabs" className="flex flex-wrap gap-2">
+          {[
+            { id: "upi", label: "QR / UPI" },
+            { id: "url", label: "URL Inspector" },
+            { id: "apk", label: "APK Static" },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => switchTab(tab.id)}
+              className={`px-4 py-2 text-sm font-medium rounded border cursor-pointer ${
+                activeTab === tab.id
+                  ? "bg-indigo-600 text-white border-indigo-500"
+                  : "bg-slate-900 text-slate-300 border-slate-800 hover:bg-slate-800"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </nav>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {activeTab === "upi" ? (
-            <section className="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-5">
-            <h2 className="text-base font-semibold text-white">1. QR Decode & UPI Input</h2>
+            <section className="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-5 min-w-0">
+              <h2 className="text-base font-semibold text-white">1. QR Decode &amp; UPI Input</h2>
 
-            <div className="space-y-3">
-              <div className="flex flex-wrap gap-2">
-                {!cameraActive ? (
-                  <button
-                    type="button"
-                    onClick={startCamera}
-                    className="px-3.5 py-2 text-sm font-medium rounded bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer"
-                  >
-                    Start Webcam QR Scan
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={stopCamera}
-                    className="px-3.5 py-2 text-sm font-medium rounded bg-rose-600 hover:bg-rose-500 text-white cursor-pointer"
-                  >
-                    Stop Webcam
-                  </button>
-                )}
+              <div className="space-y-3">
+                <div className="flex flex-wrap gap-2">
+                  {!cameraActive ? (
+                    <button
+                      type="button"
+                      onClick={startCamera}
+                      className="px-3.5 py-2 text-sm font-medium rounded bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer"
+                    >
+                      Start Webcam QR Scan
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={stopCamera}
+                      className="px-3.5 py-2 text-sm font-medium rounded bg-rose-600 hover:bg-rose-500 text-white cursor-pointer"
+                    >
+                      Stop Webcam
+                    </button>
+                  )}
 
-                <label className="px-3.5 py-2 text-sm font-medium rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 cursor-pointer">
-                  Upload QR Image
-                  <input
-                    type="file"
-                    accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
-                    onChange={handleFileUpload}
-                    className="hidden"
-                  />
+                  <label className="px-3.5 py-2 text-sm font-medium rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 cursor-pointer">
+                    Upload QR Image
+                    <input
+                      type="file"
+                      accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                      onChange={handleFileUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                <div
+                  id={CAMERA_CONTAINER_ID}
+                  className={
+                    cameraActive
+                      ? "rounded border border-slate-700 overflow-hidden bg-black min-h-56"
+                      : "h-0 overflow-hidden pointer-events-none"
+                  }
+                />
+                <div
+                  id={FILE_CONTAINER_ID}
+                  aria-hidden="true"
+                  className="fixed -left-[9999px] top-0 w-64 h-64 overflow-hidden pointer-events-none opacity-0"
+                />
+              </div>
+
+              <form onSubmit={handleManualSubmit} className="space-y-3">
+                <label htmlFor="upi-input" className="block text-sm font-medium text-slate-300">
+                  Or Paste Decoded UPI / QR String
                 </label>
-              </div>
+                <textarea
+                  id="upi-input"
+                  rows={3}
+                  value={manualInput}
+                  onChange={(e) => setManualInput(e.target.value)}
+                  placeholder="upi://pay?pa=merchant@okicici&pn=Swiggy&am=249&mc=5812"
+                  className="w-full rounded bg-slate-950 border border-slate-700 px-3 py-2 text-sm font-mono text-slate-100 focus:outline-none focus:border-indigo-500"
+                />
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="px-4 py-2 text-sm font-medium rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white cursor-pointer"
+                >
+                  {loading ? "Inspecting..." : "Inspect Payload"}
+                </button>
+              </form>
 
-              <div
-                id={CAMERA_CONTAINER_ID}
-                className={
-                  cameraActive
-                    ? "rounded border border-slate-700 overflow-hidden bg-black min-h-56"
-                    : "h-0 overflow-hidden pointer-events-none"
-                }
-              />
-              <div
-                id={FILE_CONTAINER_ID}
-                aria-hidden="true"
-                className="fixed -left-[9999px] top-0 w-64 h-64 overflow-hidden pointer-events-none opacity-0"
-              />
-            </div>
+              {decodedText && (
+                <div className="text-xs bg-slate-950 border border-slate-800 rounded p-2.5 font-mono break-all text-slate-300">
+                  <span className="text-slate-500">Decoded: </span>
+                  {decodedText}
+                </div>
+              )}
 
-            <form onSubmit={handleManualSubmit} className="space-y-3">
-              <label htmlFor="upi-input" className="block text-sm font-medium text-slate-300">
-                Or Paste Decoded UPI / QR String
-              </label>
-              <textarea
-                id="upi-input"
-                rows={3}
-                value={manualInput}
-                onChange={(e) => setManualInput(e.target.value)}
-                placeholder="upi://pay?pa=merchant@okicici&pn=Demo%20Store&am=499&mc=5411"
-                className="w-full rounded bg-slate-950 border border-slate-700 px-3 py-2 text-sm font-mono text-slate-100 focus:outline-none focus:border-indigo-500"
-              />
-              <button
-                type="submit"
-                disabled={loading}
-                className="px-4 py-2 text-sm font-medium rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white cursor-pointer"
-              >
-                {loading ? "Inspecting..." : "Inspect Payload"}
-              </button>
-            </form>
-
-            {decodedText && (
-              <div className="text-xs bg-slate-950 border border-slate-800 rounded p-2.5 font-mono break-all text-slate-300">
-                <span className="text-slate-500">Decoded: </span>
-                {decodedText}
-              </div>
-            )}
-
-            {error && (
-              <div className="rounded border border-rose-700 bg-rose-950/60 p-3 text-sm text-rose-200">
-                {error}
-              </div>
-            )}
-          </section>
+              {error && (
+                <div className="rounded border border-rose-700 bg-rose-950/60 p-3 text-sm text-rose-200">
+                  {error}
+                </div>
+              )}
+            </section>
           ) : activeTab === "url" ? (
             <UrlScannerTab
               apiBase={API_BASE}
+              syncedUrl={urlSyncState}
               onScanStart={clearScanState}
               onScanSuccess={async (data, targetUrl) => {
                 if (mountedRef.current) {
@@ -609,147 +587,15 @@ export default function App() {
             />
           )}
 
-          <section className="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-4">
-            <h2 className="text-base font-semibold text-white">2. Inspection Result</h2>
-
-            {!result ? (
-              <p className="text-sm text-slate-400">
-                {activeTab === "upi" ? (
-                  <>
-                    Scan a QR code or submit a <code className="text-slate-300">upi://</code> or{" "}
-                    <code className="text-slate-300">http(s)://</code> string to view risk score,
-                    verdict, extracted parameters, and triggered flags.
-                  </>
-                ) : activeTab === "url" ? (
-                  <>
-                    Submit an <code className="text-slate-300">http(s)://</code> URL to inspect
-                    redirects, Indian brand typosquatting, download traps, HTML forms, and WHOIS age.
-                  </>
-                ) : (
-                  <>
-                    Upload a <code className="text-slate-300">.apk</code> package to inspect its
-                    manifest permissions, spoofing indicators, SHA-256, and DEX URLs.
-                  </>
-                )}
-              </p>
-            ) : (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between gap-4 border border-slate-800 bg-slate-950 rounded p-4">
-                  <div>
-                    <div className="text-xs uppercase tracking-wider text-slate-400">
-                      risk_score ({result.category})
-                    </div>
-                    <div className="text-3xl font-bold text-white">{result.risk_score} / 100</div>
-                  </div>
-                  <span
-                    className={`px-3 py-1 rounded border text-sm font-semibold ${
-                      VERDICT_STYLES[result.verdict] || "bg-slate-800 text-slate-200 border-slate-700"
-                    }`}
-                  >
-                    {result.verdict}
-                  </span>
-                </div>
-
-                <div>
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                    flags ({result.flags.length})
-                  </h3>
-                  {result.flags.length === 0 ? (
-                    <div className="text-sm text-emerald-300 bg-emerald-950/40 border border-emerald-900 rounded p-3">
-                      No fraud flags triggered.
-                    </div>
-                  ) : (
-                    <ul className="space-y-2">
-                      {result.flags.map((flag, idx) => (
-                        <li
-                          key={`${flag.rule}-${idx}`}
-                          className="border border-slate-800 bg-slate-950 rounded p-3 text-sm space-y-1"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono font-semibold text-slate-100">
-                              {flag.rule}
-                            </span>
-                            <div className="flex items-center gap-2">
-                              <span
-                                className={`text-xs px-2 py-0.5 rounded font-medium ${
-                                  SEVERITY_STYLES[flag.severity] || "bg-slate-800 text-slate-200"
-                                }`}
-                              >
-                                {flag.severity}
-                              </span>
-                              <span className="text-xs font-mono text-slate-300">
-                                +{flag.points} pts
-                              </span>
-                            </div>
-                          </div>
-                          <p className="text-xs text-slate-400">{flag.evidence}</p>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-
-                <div>
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                    extracted_data
-                  </h3>
-                  <pre className="text-xs font-mono bg-slate-950 border border-slate-800 rounded p-3 overflow-x-auto text-slate-300">
-                    {JSON.stringify(result.extracted_data, null, 2)}
-                  </pre>
-                </div>
-              </div>
-            )}
-          </section>
+          <ResultPanel result={result} activeTab={activeTab} />
         </div>
 
-        <section className="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold text-white">3. Recent Local SQLite History</h2>
-            <button
-              type="button"
-              onClick={fetchHistory}
-              className="text-xs px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
-            >
-              Refresh
-            </button>
-          </div>
-
-          {history.length === 0 ? (
-            <p className="text-sm text-slate-400">No scans stored yet.</p>
-          ) : (
-            <div className="divide-y divide-slate-800 border border-slate-800 rounded bg-slate-950">
-              {history.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    clearScanState();
-                    setDecodedText(item.target);
-                    setResult(item.report);
-                  }}
-                  className="w-full text-left px-3 py-2.5 hover:bg-slate-900 flex items-center justify-between gap-4 cursor-pointer"
-                >
-                  <div className="min-w-0">
-                    <div className="text-sm font-mono text-slate-200 truncate">{item.target}</div>
-                    <div className="text-xs text-slate-500">
-                      {item.category} • {new Date(item.created_at).toLocaleString()}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-xs font-mono text-slate-300">{item.risk_score}/100</span>
-                    <span
-                      className={`text-xs px-2 py-0.5 rounded border font-semibold ${
-                        VERDICT_STYLES[item.verdict] || "bg-slate-800 text-slate-200 border-slate-700"
-                      }`}
-                    >
-                      {item.verdict}
-                    </span>
-                  </div>
-                </button>
-              ))}
-            </div>
-          )}
-        </section>
+        <HistoryPanel
+          history={history}
+          activeHistoryId={activeHistoryId}
+          onSelectHistory={handleSelectHistory}
+          onRefresh={fetchHistory}
+        />
       </div>
     </div>
   );

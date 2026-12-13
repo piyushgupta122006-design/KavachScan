@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.db import get_history, init_db, save_scan
+from app.db import get_history, get_history_item, init_db, save_scan
 from app.demo_presets import get_demo_presets
 from app.scanners.apk_scanner import ApkSizeLimitError, save_upload_and_scan
 from app.scanners.upi_scanner import scan_upi
@@ -82,3 +82,12 @@ def demo_presets_endpoint() -> list[DemoPreset]:
 def history_endpoint(limit: int = Query(default=25, ge=1, le=100)) -> list[HistoryRecord]:
     """Return recent scan history entries from SQLite."""
     return [HistoryRecord(**item) for item in get_history(limit=limit)]
+
+
+@app.get("/api/history/{scan_id}", response_model=HistoryRecord)
+def history_detail_endpoint(scan_id: int) -> HistoryRecord:
+    """Return a single stored scan history entry with full breakdown."""
+    item = get_history_item(scan_id=scan_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Scan history record not found.")
+    return HistoryRecord(**item)

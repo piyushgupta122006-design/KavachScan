@@ -16,7 +16,7 @@
   - [x] Expose /api/scan/url and /api/demo/presets serving 6 Indian scam presets.
   - [x] Wire toggleable Demo Replay Mode in frontend for offline replay.
 - **Phase 4: Dashboard UI + Edge-case testing**
-  - Build risk score readout, verdict badge, extracted data, and flags UI.
-  - Build UPI, URL, APK tabs, Demo toggle, and History view.
-  - Test malformed UPI strings, >50MB APKs, zip bombs, and redirect loops.
-  - Verify WHOIS timeout fallback, SSRF blocks, and Offline Demo Replay.
+  - [x] Build risk score readout, verdict badge, extracted data, and flags UI.
+  - [x] Build UPI, URL, APK tabs, Demo toggle, and History view.
+  - [x] Test malformed UPI strings, >50MB APKs, zip bombs, and redirect loops.
+  - [x] Verify WHOIS timeout fallback, SSRF blocks, and Offline Demo Replay.
