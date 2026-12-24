@@ -4,13 +4,79 @@ import ApkScannerTab from "./components/ApkScannerTab";
 import HistoryPanel from "./components/HistoryPanel";
 import ResultPanel from "./components/ResultPanel";
 import UrlScannerTab from "./components/UrlScannerTab";
+import { FALLBACK_DEMO_PRESETS } from "./data/fallbackDemoPresets";
 import { decodeQrImageFile } from "./utils/qrImageDecoder";
 import { VERDICT_STYLES } from "./utils/styles";
 import { normalizeAndValidateUrl } from "./utils/urlValidation";
 
-const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:8000";
+const API_BASE = (import.meta.env.VITE_API_BASE || "http://localhost:8000").replace(/\/+$/, "");
 const CAMERA_CONTAINER_ID = "qr-camera-reader";
 const FILE_CONTAINER_ID = "qr-file-reader";
+const HEALTH_TIMEOUT_MS = 5000;
+const HEALTH_RETRY_INTERVAL_MS = 10000;
+const MAX_HEALTH_RETRIES = 5;
+const LOCAL_HISTORY_KEY = "kavachscan_local_history_v1";
+const MAX_LOCAL_HISTORY = 30;
+
+function readLocalHistory() {
+  try {
+    const raw = localStorage.getItem(LOCAL_HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(0, MAX_LOCAL_HISTORY) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalHistory(items) {
+  let candidate = items.slice(0, MAX_LOCAL_HISTORY);
+  while (candidate.length > 0) {
+    try {
+      localStorage.setItem(LOCAL_HISTORY_KEY, JSON.stringify(candidate));
+      return candidate;
+    } catch {
+      // Handle QuotaExceededError cleanly by dropping oldest entries.
+      candidate = candidate.slice(0, candidate.length - 1);
+    }
+  }
+  return items.slice(0, MAX_LOCAL_HISTORY);
+}
+
+function clearLocalHistory() {
+  try {
+    localStorage.removeItem(LOCAL_HISTORY_KEY);
+  } catch {
+    // Ignore storage access errors.
+  }
+}
+
+function deriveScanTarget(scanData, fallbackTarget) {
+  const extracted = scanData?.extracted_data || {};
+  if (scanData?.category === "UPI") {
+    return String(extracted.pa || fallbackTarget || "UPI QR");
+  }
+  if (scanData?.category === "URL") {
+    return String(extracted.final_url || fallbackTarget || "URL");
+  }
+  if (scanData?.category === "APK") {
+    if (extracted.filename && extracted.package_name) {
+      return `${extracted.filename} (${extracted.package_name})`;
+    }
+    return String(extracted.filename || extracted.package_name || fallbackTarget || "upload.apk");
+  }
+  return String(fallbackTarget || "unknown");
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = HEALTH_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timerId = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    window.clearTimeout(timerId);
+  }
+}
 
 export default function App() {
   const [activeTab, setActiveTab] = useState("upi");
@@ -23,6 +89,10 @@ export default function App() {
   const [result, setResult] = useState(null);
   const [history, setHistory] = useState([]);
   const [activeHistoryId, setActiveHistoryId] = useState(null);
+  const [backendStatus, setBackendStatus] = useState("checking");
+  const [healthRetrying, setHealthRetrying] = useState(false);
+  const [statelessMode, setStatelessMode] = useState(false);
+  const [maxApkMb, setMaxApkMb] = useState(50);
   const [demoMode, setDemoMode] = useState(false);
   const [demoPresets, setDemoPresets] = useState([]);
   const [demoLoading, setDemoLoading] = useState(false);
@@ -33,6 +103,10 @@ export default function App() {
   const cameraScannerRef = useRef(null);
   const cameraLockRef = useRef(false);
   const scanSequenceRef = useRef(0);
+  const backendStatusRef = useRef("checking");
+  const statelessModeRef = useRef(false);
+  const healthSeqRef = useRef(0);
+  const wakingRetriesRef = useRef(0);
 
   function clearScanState() {
     setDecodedText("");
@@ -51,17 +125,116 @@ export default function App() {
     setActiveTab(tab);
   }
 
-  async function fetchHistory() {
+  async function fetchHistory(useStateless = statelessModeRef.current) {
+    if (useStateless) {
+      if (mountedRef.current) {
+        setHistory(readLocalHistory());
+      }
+      return;
+    }
     try {
       const res = await fetch(`${API_BASE}/api/history?limit=15`);
       if (!res.ok) return;
       const data = await res.json();
-      if (mountedRef.current) {
+      if (mountedRef.current && !statelessModeRef.current) {
         setHistory(Array.isArray(data) ? data : []);
       }
     } catch {
       // Backend may not be running yet; keep UI usable.
     }
+  }
+
+  async function recordScanResult(scanData, fallbackTarget, useStateless = statelessModeRef.current) {
+    if (useStateless) {
+      const record = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        created_at: new Date().toISOString(),
+        category: scanData.category,
+        target: deriveScanTarget(scanData, fallbackTarget),
+        verdict: scanData.verdict,
+        risk_score: scanData.risk_score,
+        report: scanData,
+      };
+      const next = [record, ...readLocalHistory()].slice(0, MAX_LOCAL_HISTORY);
+      writeLocalHistory(next);
+      if (mountedRef.current) {
+        setHistory(next);
+      }
+      return;
+    }
+    await fetchHistory(false);
+  }
+
+  function handleClearHistory() {
+    clearLocalHistory();
+    setHistory([]);
+    setActiveHistoryId(null);
+  }
+
+  async function checkBackendHealth({ silent = false } = {}) {
+    const seq = ++healthSeqRef.current;
+    if (!silent && mountedRef.current) {
+      setHealthRetrying(true);
+    }
+    try {
+      const res = await fetchWithTimeout(`${API_BASE}/api/health`, {}, HEALTH_TIMEOUT_MS);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (data?.status !== "ok") throw new Error("Unexpected health response");
+      if (!mountedRef.current || seq !== healthSeqRef.current) return true;
+
+      const nextStateless = data.stateless_mode === true;
+      const rawMaxMb = Number(data.max_apk_mb);
+      const nextMaxMb = Number.isFinite(rawMaxMb)
+        ? Math.max(1, Math.min(50, Math.round(rawMaxMb)))
+        : 50;
+
+      backendStatusRef.current = "online";
+      statelessModeRef.current = nextStateless;
+      wakingRetriesRef.current = 0;
+
+      setBackendStatus("online");
+      setStatelessMode(nextStateless);
+      setMaxApkMb(nextMaxMb);
+
+      await fetchHistory(nextStateless);
+      return true;
+    } catch {
+      if (mountedRef.current && seq === healthSeqRef.current) {
+        backendStatusRef.current = "waking";
+        setBackendStatus("waking");
+      }
+      return false;
+    } finally {
+      if (!silent && mountedRef.current && seq === healthSeqRef.current) {
+        setHealthRetrying(false);
+      }
+    }
+  }
+
+  function syncStatelessFromScan(statelessHeader) {
+    if (statelessHeader === "true" || statelessHeader === "false") {
+      const nextStateless = statelessHeader === "true";
+      const wasOffline = backendStatusRef.current !== "online";
+      const modeChanged = nextStateless !== statelessModeRef.current;
+
+      statelessModeRef.current = nextStateless;
+      if (modeChanged) {
+        setStatelessMode(nextStateless);
+      }
+
+      if (wasOffline) {
+        healthSeqRef.current += 1;
+        backendStatusRef.current = "online";
+        wakingRetriesRef.current = 0;
+        setBackendStatus("online");
+        setHealthRetrying(false);
+        // Sync maxApkMb in background once the waking backend responds to a scan.
+        checkBackendHealth({ silent: true });
+      }
+      return nextStateless;
+    }
+    return statelessModeRef.current;
   }
 
   async function toggleDemoMode() {
@@ -77,22 +250,32 @@ export default function App() {
     if (demoPresets.length > 0 || demoLoading) {
       return;
     }
+    if (backendStatusRef.current === "waking") {
+      setDemoError("");
+      setDemoPresets(FALLBACK_DEMO_PRESETS);
+      return;
+    }
     setDemoLoading(true);
     setDemoError("");
     try {
-      const res = await fetch(`${API_BASE}/api/demo/presets`);
+      const res = await fetchWithTimeout(
+        `${API_BASE}/api/demo/presets`,
+        {},
+        HEALTH_TIMEOUT_MS
+      );
       if (!res.ok) {
         throw new Error(`Failed to load demo presets (HTTP ${res.status}).`);
       }
       const data = await res.json();
       if (mountedRef.current) {
-        setDemoPresets(Array.isArray(data) ? data : []);
-      }
-    } catch (err) {
-      if (mountedRef.current) {
-        setDemoError(
-          err instanceof Error ? err.message : "Failed to load demo presets."
+        setDemoPresets(
+          Array.isArray(data) && data.length > 0 ? data : FALLBACK_DEMO_PRESETS
         );
+      }
+    } catch {
+      if (mountedRef.current) {
+        setDemoPresets(FALLBACK_DEMO_PRESETS);
+        setDemoError("");
       }
     } finally {
       if (mountedRef.current) {
@@ -188,12 +371,38 @@ export default function App() {
 
   useEffect(() => {
     mountedRef.current = true;
-    fetchHistory();
+    checkBackendHealth({ silent: true });
     return () => {
       mountedRef.current = false;
       stopCamera();
     };
   }, []);
+
+  useEffect(() => {
+    if (backendStatus !== "waking") return undefined;
+    let cancelled = false;
+    let timerId = null;
+
+    const scheduleNext = () => {
+      if (cancelled || wakingRetriesRef.current >= MAX_HEALTH_RETRIES) return;
+      timerId = window.setTimeout(async () => {
+        if (cancelled) return;
+        wakingRetriesRef.current += 1;
+        const online = await checkBackendHealth({ silent: true });
+        if (!cancelled && !online) {
+          scheduleNext();
+        }
+      }, HEALTH_RETRY_INTERVAL_MS);
+    };
+
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
+    };
+  }, [backendStatus]);
 
   async function handleDecodedPayload(rawPayload) {
     const seq = ++scanSequenceRef.current;
@@ -227,8 +436,11 @@ export default function App() {
           throw new Error(data.detail || "Failed to inspect URL payload.");
         }
         if (mountedRef.current && seq === scanSequenceRef.current) {
+          const effectiveStateless = syncStatelessFromScan(
+            res.headers.get("X-Kavach-Stateless")
+          );
           setResult(data);
-          await fetchHistory();
+          await recordScanResult(data, urlCheck.url, effectiveStateless);
         }
       } catch (err) {
         if (mountedRef.current && seq === scanSequenceRef.current) {
@@ -260,8 +472,11 @@ export default function App() {
         throw new Error(data.detail || "Failed to inspect UPI payload.");
       }
       if (mountedRef.current && seq === scanSequenceRef.current) {
+        const effectiveStateless = syncStatelessFromScan(
+          res.headers.get("X-Kavach-Stateless")
+        );
         setResult(data);
-        await fetchHistory();
+        await recordScanResult(data, trimmed, effectiveStateless);
       }
     } catch (err) {
       if (mountedRef.current && seq === scanSequenceRef.current) {
@@ -391,6 +606,26 @@ export default function App() {
             </span>
           </div>
         </header>
+
+        {backendStatus === "waking" && (
+          <div
+            role="status"
+            className="bg-amber-950/50 border border-amber-700/70 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-100"
+          >
+            <span>Backend waking up — Offline Demo Replay is available now</span>
+            <button
+              type="button"
+              onClick={() => {
+                wakingRetriesRef.current = 0;
+                checkBackendHealth();
+              }}
+              disabled={healthRetrying}
+              className="px-2.5 py-1 rounded bg-amber-900/70 hover:bg-amber-800/80 border border-amber-600/70 text-amber-100 font-medium cursor-pointer disabled:opacity-50"
+            >
+              {healthRetrying ? "Checking..." : "Retry"}
+            </button>
+          </div>
+        )}
 
         {demoMode && (
           <section className="bg-slate-900 border border-amber-700/60 rounded-lg p-4 space-y-3">
@@ -566,22 +801,25 @@ export default function App() {
               apiBase={API_BASE}
               syncedUrl={urlSyncState}
               onScanStart={clearScanState}
-              onScanSuccess={async (data, targetUrl) => {
+              onScanSuccess={async (data, targetUrl, statelessHeader) => {
                 if (mountedRef.current) {
+                  const effectiveStateless = syncStatelessFromScan(statelessHeader);
                   setDecodedText(data?.extracted_data?.final_url || targetUrl || "");
                   setResult(data);
-                  await fetchHistory();
+                  await recordScanResult(data, targetUrl, effectiveStateless);
                 }
               }}
             />
           ) : (
             <ApkScannerTab
               apiBase={API_BASE}
+              maxApkMb={maxApkMb}
               onScanStart={clearScanState}
-              onScanSuccess={async (data) => {
+              onScanSuccess={async (data, statelessHeader) => {
                 if (mountedRef.current) {
+                  const effectiveStateless = syncStatelessFromScan(statelessHeader);
                   setResult(data);
-                  await fetchHistory();
+                  await recordScanResult(data, data?.extracted_data?.filename, effectiveStateless);
                 }
               }}
             />
@@ -593,8 +831,10 @@ export default function App() {
         <HistoryPanel
           history={history}
           activeHistoryId={activeHistoryId}
+          statelessMode={statelessMode}
           onSelectHistory={handleSelectHistory}
-          onRefresh={fetchHistory}
+          onRefresh={() => fetchHistory(statelessModeRef.current)}
+          onClearHistory={handleClearHistory}
         />
       </div>
     </div>

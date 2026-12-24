@@ -3,22 +3,45 @@ import { MODULE_BADGE_STYLES, VERDICT_STYLES } from "../utils/styles";
 export default function HistoryPanel({
   history,
   activeHistoryId,
+  statelessMode = false,
   onSelectHistory,
   onRefresh,
+  onClearHistory,
 }) {
   return (
     <section className="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-3">
-      <div className="flex items-center justify-between">
-        <h2 className="text-base font-semibold text-white">
-          3. Recent Local SQLite History
-        </h2>
-        <button
-          type="button"
-          onClick={onRefresh}
-          className="text-xs px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
-        >
-          Refresh
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-base font-semibold text-white">
+            {statelessMode
+              ? "3. Recent Scan History"
+              : "3. Recent Local SQLite History"}
+          </h2>
+          {statelessMode && (
+            <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300">
+              Browser-Only History
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          {statelessMode && (
+            <button
+              type="button"
+              onClick={onClearHistory}
+              disabled={history.length === 0}
+              className="text-xs px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-300 cursor-pointer disabled:cursor-not-allowed"
+            >
+              Clear
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onRefresh}
+            className="text-xs px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+          >
+            Refresh
+          </button>
+        </div>
       </div>
 
       {history.length === 0 ? (

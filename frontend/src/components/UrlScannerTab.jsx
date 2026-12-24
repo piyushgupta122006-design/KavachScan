@@ -54,7 +54,11 @@ export default function UrlScannerTab({
         );
       }
 
-      await onScanSuccess?.(data, urlCheck.url);
+      await onScanSuccess?.(
+        data,
+        urlCheck.url,
+        res.headers.get("X-Kavach-Stateless")
+      );
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Network error reaching backend."

@@ -1,14 +1,18 @@
 import { useState } from "react";
 
-const MAX_APK_BYTES = 50 * 1024 * 1024;
-
 function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export default function ApkScannerTab({ apiBase, onScanStart, onScanSuccess }) {
+export default function ApkScannerTab({
+  apiBase,
+  maxApkMb = 50,
+  onScanStart,
+  onScanSuccess,
+}) {
+  const maxApkBytes = maxApkMb * 1024 * 1024;
   const [selectedFile, setSelectedFile] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -37,10 +41,10 @@ export default function ApkScannerTab({ apiBase, onScanStart, onScanSuccess }) {
       return;
     }
 
-    if (file.size > MAX_APK_BYTES) {
+    if (file.size > maxApkBytes) {
       setSelectedFile(null);
       setError(
-        `APK exceeds the 50MB limit (${formatBytes(file.size)} selected).`
+        `APK exceeds the ${maxApkMb}MB limit (${formatBytes(file.size)} selected).`
       );
       event.target.value = "";
       return;
@@ -53,8 +57,8 @@ export default function ApkScannerTab({ apiBase, onScanStart, onScanSuccess }) {
     event.preventDefault();
     if (!selectedFile || loading) return;
 
-    if (selectedFile.size > MAX_APK_BYTES) {
-      setError("APK exceeds the 50MB limit.");
+    if (selectedFile.size > maxApkBytes) {
+      setError(`APK exceeds the ${maxApkMb}MB limit.`);
       return;
     }
 
@@ -84,7 +88,7 @@ export default function ApkScannerTab({ apiBase, onScanStart, onScanSuccess }) {
         );
       }
 
-      await onScanSuccess?.(data);
+      await onScanSuccess?.(data, res.headers.get("X-Kavach-Stateless"));
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Network error reaching backend."
@@ -102,7 +106,7 @@ export default function ApkScannerTab({ apiBase, onScanStart, onScanSuccess }) {
         </h2>
         <p className="text-xs text-slate-400 mt-1">
           Parses AndroidManifest.xml and DEX URLs statically without execution
-          (max 50MB).
+          (max {maxApkMb}MB).
         </p>
       </div>
 

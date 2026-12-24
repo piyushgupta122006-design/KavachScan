@@ -16,7 +16,8 @@ from pyaxmlparser.core import NS_ANDROID
 from app.schemas import ScanFlag, ScanResult, Severity, score_to_verdict
 
 CHUNK_SIZE = 1024 * 1024  # 1 MB
-MAX_APK_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB
+MAX_APK_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB (default local cap)
+MAX_TOTAL_UNCOMPRESSED_BYTES = 150 * 1024 * 1024  # 150 MB
 MAX_TOTAL_UNCOMPRESSED_BYTES = 150 * 1024 * 1024  # 150 MB
 MAX_MANIFEST_BYTES = 5 * 1024 * 1024  # 5 MB
 MAX_DEX_BYTES = 50 * 1024 * 1024  # 50 MB
@@ -146,7 +147,22 @@ SUSPICIOUS_URL_HINT_RE = re.compile(
 
 
 class ApkSizeLimitError(ValueError):
-    """Raised when an APK upload exceeds the 50MB streaming limit."""
+    """Raised when an APK upload exceeds the configured streaming limit."""
+
+
+def get_max_apk_upload_mb() -> int:
+    """Read MAX_APK_UPLOAD_MB env var, defaulting to 50 and clamped to 1..50."""
+    raw = os.getenv("MAX_APK_UPLOAD_MB", "50").strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 50
+    return max(1, min(50, value))
+
+
+def get_max_apk_upload_bytes() -> int:
+    """Return active APK upload cap in bytes."""
+    return get_max_apk_upload_mb() * 1024 * 1024
 
 
 def _sanitize_filename(filename: str | None) -> str:
@@ -561,6 +577,8 @@ async def save_upload_and_scan(
     upload: UploadFile, temp_dir: Path | None = None
 ) -> ScanResult:
     """Stream multipart APK upload in 1MB chunks to UUID temp file and always delete it."""
+    max_mb = get_max_apk_upload_mb()
+    max_bytes = max_mb * 1024 * 1024
     target_dir = temp_dir or TEMP_UPLOADS_DIR
     target_dir.mkdir(parents=True, exist_ok=True)
     temp_path = target_dir / f"{uuid.uuid4().hex}.apk"
@@ -575,9 +593,9 @@ async def save_upload_and_scan(
                 if not chunk:
                     break
                 total_bytes += len(chunk)
-                if total_bytes > MAX_APK_UPLOAD_BYTES:
+                if total_bytes > max_bytes:
                     raise ApkSizeLimitError(
-                        "APK upload exceeds the 50MB maximum file size limit."
+                        f"APK upload exceeds the {max_mb}MB maximum file size limit."
                     )
                 sha256.update(chunk)
                 out_file.write(chunk)
