@@ -20,3 +20,13 @@
   - [x] Build UPI, URL, APK tabs, Demo toggle, and History view.
   - [x] Test malformed UPI strings, >50MB APKs, zip bombs, and redirect loops.
   - [x] Verify WHOIS timeout fallback, SSRF blocks, and Offline Demo Replay.
+- **Phase 5: Cloud Dual-Mode**
+  - [x] Add `STATELESS_MODE` toggle disabling server-side SQLite writes and returning `X-Kavach-Stateless`.
+  - [x] Support browser `localStorage` scan history and offline Demo Replay fallback for cold starts.
+  - [x] Add `TRUST_PROXY_HEADERS` rightmost `X-Forwarded-For` sliding-window rate limiter (`RATE_LIMIT_PER_MIN`), `CORS_ORIGINS`, and `MAX_APK_UPLOAD_MB`.
+  - [x] Package backend container with `backend/Dockerfile` and `.dockerignore` plus `frontend/.env.example`.
+- **Phase 6: Live Deployment & Portfolio Packaging**
+  - [x] Deploy frontend on Vercel: https://kavachscan.vercel.app
+  - [x] Deploy Dockerized FastAPI backend on Render: https://kavachscan-api.onrender.com/api/health
+  - [x] Add root MIT `LICENSE` (2026, Piyush Gupta).
+  - [x] Add recruiter-grade root `README.md` with architecture diagram, security controls, setup, env table, and verification commands.
