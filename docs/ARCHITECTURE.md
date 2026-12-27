@@ -1,17 +1,20 @@
 - **Workspace:** /backend (FastAPI, SQLite), /frontend (React, Vite, Tailwind), and /docs.
-- **Backend Files:** /backend/app holds main.py, db.py, schemas.py, scanners/, and presets.json.
+- **Backend Files:** /backend/app holds main.py, db.py, schemas.py, demo_presets.py, and scanners/.
 - **Frontend Files:** /frontend/src holds App.jsx, scanner tabs, Demo toggle, and History view.
-- **SQLite Storage:** Local database stores id, created_at, category, target, verdict, risk_score, report_json.
+- **Dual-Mode Storage:** Local SQLite (`STATELESS_MODE=false`) or browser `localStorage` (`STATELESS_MODE=true`) with `X-Kavach-Stateless` header.
 - **Unified Schema:** { risk_score: 0-100, verdict, category, extracted_data, flags }.
 - **Verdict Thresholds:** 0-29 = SAFE, 30-64 = SUSPICIOUS, 65-100 = DANGER.
-- **CORS Config:** FastAPI CORS middleware allows Vite dev origin http://localhost:5173.
+- **CORS Config:** `CORS_ORIGINS` env allowlist (default Vite localhost origins), exposing `X-Kavach-Stateless` and `Retry-After`.
+- **Rate Limiting:** In-memory sliding window (`RATE_LIMIT_PER_MIN`, default 20/min) on `POST /api/scan/*`.
+- **Proxy Trust:** `TRUST_PROXY_HEADERS=true` reads the rightmost `X-Forwarded-For` IP appended by the reverse proxy.
 - **Flag Object:** Each flags item contains { rule, points, severity, evidence }.
 - **Scoring Logic:** Sums triggered flag points, clamps 0-100, maps verdict from thresholds.
+- **API Health:** GET /api/health returns status, `stateless_mode`, and `max_apk_mb`.
 - **API UPI:** POST /api/scan/upi parses UPI string and returns unified schema.
 - **API URL:** POST /api/scan/url inspects URL redirects, domain, HTML, and WHOIS.
-- **API APK:** POST /api/scan/apk scans multipart APK upload under 50MB limit.
-- **API Demo:** GET /api/demo/presets returns 6 pre-saved Indian scam JSON presets.
-- **API History:** GET /api/history fetches recent local SQLite scan records.
+- **API APK:** POST /api/scan/apk scans multipart APK upload under `MAX_APK_UPLOAD_MB` limit (default 50MB).
+- **API Demo:** GET /api/demo/presets returns 6 precomputed Indian scam/safe presets from `demo_presets.py`.
+- **API History:** GET /api/history fetches local SQLite records (returns `[]` in stateless mode).
 - **QR Decode:** Webcam uses html5-qrcode; uploaded images use jsqr canvas plus html5-qrcode fallback.
 - **QR Auto-Route:** Route upi:// to /api/scan/upi and http(s):// to /api/scan/url.
 - **UPI Parser:** Extracts pa, pn, am, mc parameters from decoded UPI payload.
@@ -19,10 +22,10 @@
 - **APK Manifest:** Reads AndroidManifest.xml via zipfile + pyaxmlparser without extracting archive.
 - **APK Perms:** Flags READ_SMS, RECEIVE_SMS, BIND_ACCESSIBILITY_SERVICE, and REQUEST_INSTALL_PACKAGES.
 - **APK Identity:** Checks package ID mismatch and computes APK SHA-256 hash.
-- **APK DEX Scan:** Regex-scans classes.dex for api.telegram.org and embedded HTTP URLs.
-- **APK Guards:** Enforces 50MB upload cap, zip-bomb extraction cap, immediate os.remove().
+- **APK DEX Scan:** Regex-scans root-level `classes*.dex` (numeric order, max 10 files / 100MB cumulative) for Telegram/Discord C2 and embedded HTTP URLs.
+- **APK Guards:** Enforces `MAX_APK_UPLOAD_MB` upload cap, 150MB zip-bomb cap, and immediate os.remove().
 - **URL Redirects:** Traces up to 10 httpx hops with 3s timeout, no JS.
 - **URL Domain:** tldextract root domain; rapidfuzz detects top-30 Indian brand typosquatting.
 - **URL Trap Check:** Flags Content-Type APK/EXE downloads and HTML password/OTP form inputs.
-- **URL WHOIS:** Queries python-whois with 3s timeout and graceful fallback on failure.
-- **Offline Mode:** Toggleable Demo Replay Mode loads 6 Indian scam JSON presets.
+- **URL WHOIS:** Queries python-whois via a bounded 4-thread pool with 3s timeout and graceful fallback.
+- **Offline Mode:** Toggleable Demo Replay Mode loads 6 presets from backend or bundled client fallback.

@@ -24,7 +24,7 @@ Every scanner returns a unified JSON report: `{ risk_score (0–100), verdict, c
 | :--- | :--- | :--- |
 | **UPI QR & Intent Forensics** | `POST /api/scan/upi` | Client-side QR decode (`html5-qrcode` webcam + `jsqr` image canvas), `pa`/`pn`/`am`/`mc` extraction, brand impersonation in payee name/VPA, and pre-filled `am` payment traps. |
 | **URL Redirect, Phishing & SSRF Inspector** | `POST /api/scan/url` | Redirect chain tracing (up to 10 hops, 3s timeout, no JS execution), `tldextract` root domain + `rapidfuzz` top-30 Indian brand typosquatting, suspicious TLDs, APK/EXE `Content-Type` download traps, HTML password/OTP forms, and WHOIS age lookup (3s timeout with graceful fallback). |
-| **Android APK Static Analysis** | `POST /api/scan/apk` | Zero-extraction `AndroidManifest.xml` inspection (`zipfile` + `pyaxmlparser`), high-risk permissions (`BIND_ACCESSIBILITY_SERVICE`, `READ_SMS`, `RECEIVE_SMS`, `REQUEST_INSTALL_PACKAGES`, `SYSTEM_ALERT_WINDOW`, `READ_CONTACTS`), package-ID spoof checks, SHA-256 hashing, and `classes.dex`/`classes2.dex` regex scans for `api.telegram.org` and embedded HTTP URLs. |
+| **Android APK Static Analysis** | `POST /api/scan/apk` | Zero-extraction `AndroidManifest.xml` inspection (`zipfile` + `pyaxmlparser`), high-risk permissions (`BIND_ACCESSIBILITY_SERVICE`, `READ_SMS`, `RECEIVE_SMS`, `REQUEST_INSTALL_PACKAGES`, `SYSTEM_ALERT_WINDOW`, `READ_CONTACTS`), package-ID spoof checks, SHA-256 hashing, and root-level `classes*.dex` (up to 10 files / 100 MB) regex scans for `api.telegram.org`, Discord webhooks, and embedded HTTP URLs. |
 
 ---
 
@@ -112,7 +112,7 @@ The frontend runs at `http://localhost:5173` and the API at `http://localhost:80
 
 ## Verification & Tests
 
-Run the backend unit test suite (`40/40` passing tests):
+Run the backend unit test suite (`44/44` passing tests):
 
 **Windows (PowerShell):**
 ```powershell
@@ -132,6 +132,15 @@ Verify the frontend production build:
 cd frontend
 npm run build
 ```
+
+---
+
+## Known Limitations
+
+- **DNS-Rebinding TOCTOU:** Outbound URL fetches validate resolved IPs before `httpx` connects, without raw IP-pinning URL rewrites (kept simple for IPv4-only cloud containers), leaving a narrow DNS-rebinding TOCTOU window.
+- **Single-Worker Rate Limiter:** `RATE_LIMIT_PER_MIN` uses in-memory sliding-window state per process; multi-worker deployments do not share counters.
+- **Heuristic Static-Only APK Analysis:** Inspection reads `AndroidManifest.xml` and root `classes*.dex` strings without executing code, unpacking encrypted payloads, or verifying APK signatures.
+- **Render Free-Tier Cold Starts:** The hosted cloud API sleeps after inactivity (~30–50s wake-up); use **Demo Replay Mode** for instant offline walkthroughs during warm-up.
 
 ---
 

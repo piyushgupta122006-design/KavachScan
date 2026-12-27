@@ -217,13 +217,13 @@ DEMO_PRESETS: list[DemoPreset] = [
     _make_preset(
         preset_id="apk-safe-bhim",
         title="BHIM Official UPI APK",
-        description="Clean static baseline APK with expected NPCI package ID and zero spyware permissions.",
+        description="Clean static baseline APK with expected NPCI package ID and zero spyware permissions. (Synthetic demo fixture.)",
         category="APK",
         target="BHIM_v3.8.apk (in.org.npci.upiapp)",
         extracted_data={
             "filename": "BHIM_v3.8.apk",
             "file_size": 18432100,
-            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "sha256": "45a34b5c0393976fe685cc66bed5d092e251070e96171ff2ea6e0dada80a03bc",
             "package_name": "in.org.npci.upiapp",
             "app_name": "BHIM",
             "version_name": "3.8.1",
@@ -243,13 +243,13 @@ DEMO_PRESETS: list[DemoPreset] = [
     _make_preset(
         preset_id="apk-danger-rto-challan",
         title="RTO e-Challan Telegram Stealer APK",
-        description="Malicious APK shared via WhatsApp requesting SMS/Accessibility access and exfiltrating to Telegram.",
+        description="Malicious APK shared via WhatsApp requesting SMS/Accessibility access and exfiltrating to Telegram. (Synthetic demo fixture.)",
         category="APK",
         target="RTO_eChallan_Update.apk (com.rto.challan.update)",
         extracted_data={
             "filename": "RTO_eChallan_Update.apk",
             "file_size": 4829184,
-            "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "sha256": "e5b74333b7f1c605d0e64cef5cf0d0d4642962db86cd0afd25b627eeee6891e1",
             "package_name": "com.rto.challan.update",
             "app_name": "Parivahan eChallan",
             "version_name": "1.0",

@@ -18,13 +18,14 @@ from app.schemas import ScanFlag, ScanResult, Severity, score_to_verdict
 CHUNK_SIZE = 1024 * 1024  # 1 MB
 MAX_APK_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB (default local cap)
 MAX_TOTAL_UNCOMPRESSED_BYTES = 150 * 1024 * 1024  # 150 MB
-MAX_TOTAL_UNCOMPRESSED_BYTES = 150 * 1024 * 1024  # 150 MB
 MAX_MANIFEST_BYTES = 5 * 1024 * 1024  # 5 MB
 MAX_DEX_BYTES = 50 * 1024 * 1024  # 50 MB
+MAX_TOTAL_DEX_BYTES = 100 * 1024 * 1024  # 100 MB
+MAX_DEX_FILES = 10
 MAX_RESOURCES_BYTES = 30 * 1024 * 1024  # 30 MB
 
 TEMP_UPLOADS_DIR = Path(__file__).resolve().parent.parent.parent / "temp_uploads"
-TARGET_DEX_NAMES = ("classes.dex", "classes2.dex")
+DEX_NAME_RE = re.compile(r"^classes(\d*)\.dex$", re.IGNORECASE)
 
 HIGH_RISK_PERMISSIONS: dict[str, tuple[int, Severity, str]] = {
     "BIND_ACCESSIBILITY_SERVICE": (
@@ -303,12 +304,21 @@ def _extract_manifest_metadata(
     }
 
 
-def _is_benign_url(url: str) -> bool:
+def _safe_hostname(url: str) -> str | None:
     try:
-        parsed = urlsplit(url)
+        return urlsplit(url).hostname
     except ValueError:
-        return True
-    host = (parsed.hostname or "").lower()
+        return None
+
+
+def _dex_sort_key(filename: str) -> tuple[int, str]:
+    match = DEX_NAME_RE.match(filename)
+    index = int(match.group(1)) if (match and match.group(1)) else 1
+    return (index, filename.lower())
+
+
+def _is_benign_url(url: str) -> bool:
+    host = (_safe_hostname(url) or "").lower()
     if not host or ("." not in host and host != "localhost"):
         return True
     return any(host == root or host.endswith(f".{root}") for root in BENIGN_URL_ROOTS)
@@ -409,7 +419,7 @@ def scan_apk_file(
                     raise ValueError(
                         f"Zip-bomb guard: '{info.filename}' exceeds 50MB uncompressed DEX limit."
                     )
-                if info.filename in TARGET_DEX_NAMES and info.filename not in dex_infos:
+                if DEX_NAME_RE.match(info.filename) and info.filename not in dex_infos:
                     dex_infos[info.filename] = info
 
         if manifest_info is None:
@@ -430,12 +440,16 @@ def scan_apk_file(
         seen_discord: set[str] = set()
         seen_urls: set[str] = set()
         dex_files_scanned: list[str] = []
+        total_dex_bytes = 0
 
-        for dex_name in TARGET_DEX_NAMES:
+        for dex_name in sorted(dex_infos.keys(), key=_dex_sort_key)[:MAX_DEX_FILES]:
             dex_info = dex_infos.get(dex_name)
             if dex_info is None:
                 continue
+            if total_dex_bytes + dex_info.file_size > MAX_TOTAL_DEX_BYTES:
+                break
             dex_bytes = _safe_read_entry(zf, dex_info, MAX_DEX_BYTES)
+            total_dex_bytes += len(dex_bytes)
             dex_files_scanned.append(dex_name)
             _scan_dex_bytes(
                 dex_bytes,
@@ -526,7 +540,7 @@ def scan_apk_file(
             url
             for url in suspicious_urls
             if url.lower().startswith("http://")
-            or bool(IPV4_HOST_RE.match(urlsplit(url).hostname or ""))
+            or bool(IPV4_HOST_RE.match(_safe_hostname(url) or ""))
             or bool(SUSPICIOUS_URL_HINT_RE.search(url))
         ]
         if high_risk_urls:

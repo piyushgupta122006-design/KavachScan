@@ -78,6 +78,16 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = HEALTH_TIMEOUT_MS
   }
 }
 
+async function parseJsonSafe(res) {
+  const text = await res.text();
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState("upi");
   const [manualInput, setManualInput] = useState("");
@@ -91,7 +101,7 @@ export default function App() {
   const [activeHistoryId, setActiveHistoryId] = useState(null);
   const [backendStatus, setBackendStatus] = useState("checking");
   const [healthRetrying, setHealthRetrying] = useState(false);
-  const [statelessMode, setStatelessMode] = useState(false);
+  const [statelessMode, setStatelessMode] = useState(null);
   const [maxApkMb, setMaxApkMb] = useState(50);
   const [demoMode, setDemoMode] = useState(false);
   const [demoPresets, setDemoPresets] = useState([]);
@@ -104,7 +114,7 @@ export default function App() {
   const cameraLockRef = useRef(false);
   const scanSequenceRef = useRef(0);
   const backendStatusRef = useRef("checking");
-  const statelessModeRef = useRef(false);
+  const statelessModeRef = useRef(null);
   const healthSeqRef = useRef(0);
   const wakingRetriesRef = useRef(0);
 
@@ -126,7 +136,10 @@ export default function App() {
   }
 
   async function fetchHistory(useStateless = statelessModeRef.current) {
-    if (useStateless) {
+    if (useStateless === null) {
+      return;
+    }
+    if (useStateless === true) {
       if (mountedRef.current) {
         setHistory(readLocalHistory());
       }
@@ -136,7 +149,7 @@ export default function App() {
       const res = await fetch(`${API_BASE}/api/history?limit=15`);
       if (!res.ok) return;
       const data = await res.json();
-      if (mountedRef.current && !statelessModeRef.current) {
+      if (mountedRef.current && statelessModeRef.current === false) {
         setHistory(Array.isArray(data) ? data : []);
       }
     } catch {
@@ -145,7 +158,10 @@ export default function App() {
   }
 
   async function recordScanResult(scanData, fallbackTarget, useStateless = statelessModeRef.current) {
-    if (useStateless) {
+    if (useStateless === null) {
+      return;
+    }
+    if (useStateless === true) {
       const record = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         created_at: new Date().toISOString(),
@@ -431,9 +447,12 @@ export default function App() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ url: urlCheck.url }),
         });
-        const data = await res.json();
+        const data = await parseJsonSafe(res);
         if (!res.ok) {
-          throw new Error(data.detail || "Failed to inspect URL payload.");
+          throw new Error(data?.detail || `Failed to inspect URL payload (HTTP ${res.status}).`);
+        }
+        if (!data) {
+          throw new Error(`Invalid response from server (HTTP ${res.status}).`);
         }
         if (mountedRef.current && seq === scanSequenceRef.current) {
           const effectiveStateless = syncStatelessFromScan(
@@ -467,9 +486,12 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ payload: trimmed }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) {
-        throw new Error(data.detail || "Failed to inspect UPI payload.");
+        throw new Error(data?.detail || `Failed to inspect UPI payload (HTTP ${res.status}).`);
+      }
+      if (!data) {
+        throw new Error(`Invalid response from server (HTTP ${res.status}).`);
       }
       if (mountedRef.current && seq === scanSequenceRef.current) {
         const effectiveStateless = syncStatelessFromScan(
@@ -586,7 +608,7 @@ export default function App() {
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-white">KavachScan</h1>
             <p className="text-sm text-slate-400">
-              Local-First QR/UPI, URL &amp; APK Static Fraud Inspector
+              Pre-Click UPI, URL &amp; APK Static Risk Triage Platform
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -833,7 +855,11 @@ export default function App() {
           activeHistoryId={activeHistoryId}
           statelessMode={statelessMode}
           onSelectHistory={handleSelectHistory}
-          onRefresh={() => fetchHistory(statelessModeRef.current)}
+          onRefresh={() =>
+            statelessModeRef.current === null
+              ? checkBackendHealth()
+              : fetchHistory(statelessModeRef.current)
+          }
           onClearHistory={handleClearHistory}
         />
       </div>

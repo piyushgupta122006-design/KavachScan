@@ -3,7 +3,7 @@ import { MODULE_BADGE_STYLES, VERDICT_STYLES } from "../utils/styles";
 export default function HistoryPanel({
   history,
   activeHistoryId,
-  statelessMode = false,
+  statelessMode = null,
   onSelectHistory,
   onRefresh,
   onClearHistory,
@@ -13,18 +13,18 @@ export default function HistoryPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-base font-semibold text-white">
-            {statelessMode
-              ? "3. Recent Scan History"
-              : "3. Recent Local SQLite History"}
+            {statelessMode === false
+              ? "3. Recent Local SQLite History"
+              : "3. Recent Scan History"}
           </h2>
-          {statelessMode && (
+          {statelessMode === true && (
             <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300">
               Browser-Only History
             </span>
           )}
         </div>
         <div className="flex items-center gap-2">
-          {statelessMode && (
+          {statelessMode === true && (
             <button
               type="button"
               onClick={onClearHistory}

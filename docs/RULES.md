@@ -1,24 +1,25 @@
-- **Goal:** Build KavachScan local-first UPI, URL, and APK fraud inspector in 7 days.
-- **Environment:** Target Windows 11, 16GB RAM, no GPU, local execution only.
-- **Stack:** Python 3.11+ FastAPI, SQLite history, React, Vite, and Tailwind CSS.
+- **Goal:** Maintain KavachScan dual-mode UPI, URL, and APK static risk triage platform.
+- **Environment:** Local Windows/macOS/Linux plus stateless Docker cloud hosting (no GPU).
+- **Stack:** Python 3.11+ FastAPI, SQLite / browser `localStorage`, React, Vite, and Tailwind CSS.
 - **No Auth:** Never add login, user accounts, tokens, or session management.
-- **No Infra Bloat:** Never add Docker, cloud hosting, or external databases.
+- **No External DB:** Keep persistence local SQLite (`STATELESS_MODE=false`) or browser `localStorage` (`STATELESS_MODE=true`).
 - **No Paid APIs:** Never call VirusTotal, Google Safe Browsing, or paid feeds.
 - **No Heavy ML:** Never load ML models, PyTorch, TensorFlow, or GPU dependencies.
 - **No Androguard:** Use zipfile and pyaxmlparser only; never install or import androguard.
 - **Minimal UI:** Never add extra charts, animations, or PDF export features.
-- **Scope Freeze:** Build only specified modules, endpoints, schema, and Offline Demo.
+- **Scope Freeze:** Maintain only specified modules, endpoints, schema, dual-mode cloud guards, and Offline Demo.
 - **QR Decode:** Webcam uses html5-qrcode; image files use jsqr canvas preprocessing plus html5-qrcode fallback.
 - **QR Routing:** Route decoded upi:// to /api/scan/upi and http(s):// to /api/scan/url.
-- **APK Size Cap:** Enforce 50MB max upload limit before parsing or full storage.
-- **Zip-Bomb Guard:** Enforce strict uncompressed byte cap before reading APK zip entries.
+- **APK Size Cap:** Enforce `MAX_APK_UPLOAD_MB` (default 50MB, clamped 1..50) streaming upload limit before parsing.
+- **Zip-Bomb Guard:** Enforce 150MB total, 5MB manifest, 50MB per-DEX, 100MB cumulative DEX (`classes*.dex`, max 10), and 30MB resources caps.
 - **Temp Cleanup:** Delete uploaded APK temp files immediately via try/finally os.remove().
 - **Static Only:** Inspect APK manifest and DEX statically; never execute or emulate.
 - **URL Fetch Guard:** Trace max 10 httpx redirects, 3s timeout, zero JavaScript execution.
 - **SSRF Guard:** Allow http/https schemes only; block localhost and private IP ranges.
-- **WHOIS Guard:** Cap python-whois at 3s timeout and fail safely on errors.
+- **WHOIS Guard:** Cap python-whois at 3s timeout via a bounded 4-thread pool and fail safely on errors.
 - **Risk Score Bounds:** Clamp risk_score strictly to integers from 0 through 100.
 - **Verdict Integrity:** Output only "SAFE", "SUSPICIOUS", or "DANGER" verdicts with evidence flags.
 - **Data Safety:** Use UUID temp filenames and parameterized SQLite queries everywhere.
-- **Privacy:** Keep all scans local-first; never upload user payloads to third parties.
-- **Offline Readiness:** Support toggleable Demo Replay Mode with 6 Indian scam presets.
+- **Cloud Controls:** Enforce `RATE_LIMIT_PER_MIN`, `TRUST_PROXY_HEADERS` (rightmost XFF hop), `CORS_ORIGINS`, and `X-Kavach-Stateless`.
+- **Privacy:** Zero server-side DB writes when `STATELESS_MODE=true`; never upload user payloads to third parties.
+- **Offline Readiness:** Support toggleable Demo Replay Mode from `demo_presets.py` and bundled client fallback (6 presets).

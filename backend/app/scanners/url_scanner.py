@@ -3,6 +3,7 @@ from datetime import date, datetime, timezone
 import ipaddress
 import re
 import socket
+import threading
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
@@ -18,6 +19,12 @@ MAX_REDIRECT_HOPS = 10
 FETCH_TIMEOUT_SECONDS = 3.0
 WHOIS_TIMEOUT_SECONDS = 3.0
 MAX_HTML_BYTES = 512 * 1024  # 512 KB
+_WHOIS_MAX_WORKERS = 4
+_WHOIS_SLOTS = threading.Semaphore(_WHOIS_MAX_WORKERS)
+_WHOIS_EXECUTOR = ThreadPoolExecutor(
+    max_workers=_WHOIS_MAX_WORKERS,
+    thread_name_prefix="kavach-whois",
+)
 NEW_DOMAIN_THRESHOLD_DAYS = 90
 TYPOSQUAT_FUZZ_THRESHOLD = 80.0
 
@@ -380,15 +387,25 @@ def _normalize_creation_date(raw_date: Any) -> datetime | None:
 
 
 def _lookup_whois_with_timeout(domain: str) -> tuple[str, datetime | None, int | None]:
-    executor = ThreadPoolExecutor(max_workers=1)
-    future = executor.submit(whois.whois, domain)
+    if not _WHOIS_SLOTS.acquire(blocking=False):
+        return "timeout_or_unavailable", None, None
+
+    def _run_whois() -> Any:
+        try:
+            return whois.whois(domain)
+        finally:
+            _WHOIS_SLOTS.release()
+
+    try:
+        future = _WHOIS_EXECUTOR.submit(_run_whois)
+    except Exception:
+        _WHOIS_SLOTS.release()
+        return "timeout_or_unavailable", None, None
+
     try:
         record = future.result(timeout=WHOIS_TIMEOUT_SECONDS)
     except (FuturesTimeoutError, TimeoutError, Exception):
         return "timeout_or_unavailable", None, None
-    finally:
-        # Never block on a hung WHOIS socket thread.
-        executor.shutdown(wait=False, cancel_futures=True)
 
     creation_raw = getattr(record, "creation_date", None)
     if creation_raw is None and isinstance(record, dict):
@@ -534,8 +551,8 @@ def scan_url(url: str, client: httpx.Client | None = None) -> ScanResult:
     )
     is_official = bool(
         registered_domain in ALL_OFFICIAL_DOMAINS
-        or suffix.endswith(".gov.in")
-        or suffix.endswith(".nic.in")
+        or suffix in {"gov.in", "nic.in"}
+        or suffix.endswith((".gov.in", ".nic.in"))
     )
 
     flags: list[ScanFlag] = []

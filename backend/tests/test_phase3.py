@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import socket
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -308,6 +309,97 @@ class Phase3Tests(unittest.TestCase):
             self.assertEqual(rows[0]["category"], "URL")
             self.assertEqual(rows[0]["target"], "https://hdfcbank-kyc.xyz/login")
             self.assertEqual(rows[0]["verdict"], "DANGER")
+
+
+    def test_unlisted_gov_in_domain_is_official_and_safe(self) -> None:
+        def ok_html(_: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/html"},
+                text="<html><title>National Cyber Crime Reporting Portal</title></html>",
+            )
+
+        with patch("app.scanners.url_scanner.socket.getaddrinfo", side_effect=socket.gaierror), patch(
+            "app.scanners.url_scanner.whois.whois", side_effect=RuntimeError("offline")
+        ), _mock_client(ok_html) as client:
+            res = scan_url("https://cybercrime.gov.in/", client=client)
+
+        self.assertTrue(res.extracted_data["is_official_domain"])
+        self.assertEqual(res.verdict, "SAFE")
+        self.assertEqual(res.risk_score, 0)
+
+    def test_whois_concurrency_bounded_to_four_threads(self) -> None:
+        max_workers = url_scanner._WHOIS_MAX_WORKERS
+        self.assertLessEqual(max_workers, 4)
+
+        active = 0
+        peak = 0
+        lock = threading.Lock()
+        barrier = threading.Barrier(max_workers, timeout=2.0)
+        release_event = threading.Event()
+        all_done = threading.Event()
+        finished = 0
+        total_calls = max_workers + 3
+        results: list[tuple[str, object, object]] = []
+        results_lock = threading.Lock()
+
+        def blocking_whois(_: str):
+            nonlocal active, peak, finished
+            with lock:
+                active += 1
+                if active > peak:
+                    peak = active
+            try:
+                barrier.wait(timeout=2.0)
+                release_event.wait(timeout=2.0)
+                return {"creation_date": datetime.now(timezone.utc) - timedelta(days=365)}
+            finally:
+                with lock:
+                    active -= 1
+                    finished += 1
+                    if finished == max_workers:
+                        all_done.set()
+
+        def worker(idx: int) -> None:
+            res = url_scanner._lookup_whois_with_timeout(f"conc-{idx}.example")
+            with results_lock:
+                results.append(res)
+
+        callers = [threading.Thread(target=worker, args=(i,)) for i in range(total_calls)]
+        with patch("app.scanners.url_scanner.whois.whois", side_effect=blocking_whois):
+            try:
+                for t in callers:
+                    t.start()
+                # Wait briefly for the 4 worker threads to saturate the semaphore before releasing.
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline:
+                    with lock:
+                        if active == max_workers:
+                            break
+                    time.sleep(0.01)
+                self.assertEqual(active, max_workers)
+            finally:
+                release_event.set()
+                for t in callers:
+                    t.join(timeout=3.0)
+                all_done.wait(timeout=2.0)
+
+        # Ensure all 4 slots are released back to _WHOIS_SLOTS before returning.
+        acquired = 0
+        deadline = time.monotonic() + 2.0
+        while acquired < max_workers and time.monotonic() < deadline:
+            if url_scanner._WHOIS_SLOTS.acquire(blocking=False):
+                acquired += 1
+            else:
+                time.sleep(0.01)
+        for _ in range(acquired):
+            url_scanner._WHOIS_SLOTS.release()
+
+        self.assertEqual(acquired, max_workers)
+        self.assertLessEqual(peak, 4)
+        self.assertEqual(len(results), total_calls)
+        unavailable = sum(1 for status, _, _ in results if status == "timeout_or_unavailable")
+        self.assertGreaterEqual(unavailable, total_calls - max_workers)
 
 
 if __name__ == "__main__":

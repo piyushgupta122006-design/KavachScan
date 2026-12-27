@@ -518,5 +518,45 @@ class Phase2ApkTests(unittest.TestCase):
                 self.assertEqual(list(temp_dir.iterdir()), [])
 
 
+    def test_classes3_dex_telegram_api_detected(self) -> None:
+        dex3 = b"dex\n035\x00https://api.telegram.org/bot999/sendMessage\x00"
+        apk_bytes = _build_mock_apk_bytes(
+            package_name="com.kavachscan.multidex",
+            app_name="MultiDex App",
+            version_name="1.0",
+            permissions=["android.permission.INTERNET"],
+            extra_entries={"classes3.dex": dex3},
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            apk_path = Path(tmp) / "multidex.apk"
+            apk_path.write_bytes(apk_bytes)
+            result = scan_apk_file(apk_path, filename="multidex.apk")
+
+        self.assertIn("classes3.dex", result.extracted_data["dex_files_scanned"])
+        self.assertIn("DEX_TELEGRAM_API", {f.rule for f in result.flags})
+        self.assertIn(
+            "https://api.telegram.org/bot999/sendMessage",
+            result.extracted_data["telegram_urls"],
+        )
+
+    def test_malformed_bracketed_dex_url_handled_without_error(self) -> None:
+        dex_bytes = b"dex\n035\x00http://[::bad/steal\x00"
+        apk_bytes = _build_mock_apk_bytes(
+            package_name="com.kavachscan.malformedurl",
+            app_name="Malformed URL App",
+            version_name="1.0",
+            permissions=["android.permission.INTERNET"],
+            dex_bytes=dex_bytes,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            apk_path = Path(tmp) / "malformed.apk"
+            apk_path.write_bytes(apk_bytes)
+            result = scan_apk_file(apk_path, filename="malformed.apk")
+
+        self.assertEqual(result.category, "APK")
+        self.assertEqual(result.verdict, "SAFE")
+        self.assertEqual(result.extracted_data["suspicious_urls"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
